@@ -72,6 +72,18 @@ Each retries a failed request once. A store is three functions (`text`, `size`, 
 ## Caching
 
 - Refs move. `refreshing(() => open(store))` answers every call with the last version at once and reads the ref again in the background, so the next call sees a moved ref without any caller waiting for it. When a ref cannot be read for a moment, it keeps the last version. Call the result with `ctx.waitUntil` so the reload keeps running after the response, and pass `{ onError }` to see failed reloads
+
+  To read only the ref on each reload, resolve it and read the version only when it moved:
+
+  ```ts
+  let last: { id: string; version: Version } | undefined;
+  const main = refreshing(async () => {
+    const id = await resolve(store, "refs/heads/main");
+    if (last?.id !== id) last = { id, version: await readVersion(store, id) };
+    return last.version;
+  });
+  const version = await main(ctx.waitUntil.bind(ctx));
+  ```
 - Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet`. With `footer_bytes` in `tables.json`, an uncached footer is one read
 
 ## Retention

@@ -267,37 +267,46 @@ export const tableFiles = (
   }));
 };
 
-export type RefreshingOptions = {
-  /** Called when a reload fails and the last result is kept, so the failure can be logged */
-  onError?: (error: unknown) => void;
-  now?: () => number;
+/** A ref opened for a long-running reader, like an Iceberg table: it keeps a version until refreshed */
+export type Ref = {
+  /** The version the ref named when last read. The first call reads it */
+  current: () => Promise<Version>;
+  /**
+   * Reads the ref again and, only when it moved, the version it names. One refresh runs at a time.
+   * When it fails, current keeps the last version
+   */
+  refresh: () => Promise<void>;
 };
 
 /**
- * Wraps load so that its result is kept for ttlMs. When a reload fails, the last result is
- * used until the next try, so a ref that cannot be read for a moment does not stop a reader.
- * The failure goes to onError; with no last result, the returned promise rejects instead
+ * Opens ref for reading again and again. A reader answers with current() at once and passes
+ * refresh() to ctx.waitUntil (Workers), so it sees a moved ref without waiting for it
  */
-export const refreshing = <T>(
-  load: () => Promise<T>,
-  ttlMs: number,
-  { onError, now = () => Date.now() }: RefreshingOptions = {},
-) => {
-  let kept: { at: number; value: Promise<T> } | null = null;
-  return (): Promise<T> => {
-    if (kept && now() - kept.at < ttlMs) return kept.value;
-    const previous = kept?.value;
-    const value = previous
-      ? load().catch((error: unknown) => {
-          onError?.(error);
-          return previous;
-        })
-      : load();
-    const entry = { at: now(), value };
-    kept = entry;
-    value.catch(() => {
-      if (kept === entry) kept = null;
-    });
-    return value;
+export const openRef = (store: Store, ref = "HEAD"): Ref => {
+  let kept: Promise<{ id: string; version: Version }> | null = null;
+  let refreshing: Promise<void> | null = null;
+  const read = async (last?: { id: string; version: Version }) => {
+    const id = await resolve(store, ref);
+    return last?.id === id ? last : { id, version: await readVersion(store, id) };
   };
+  const current = () => {
+    if (kept === null) {
+      const first = read();
+      kept = first;
+      first.catch(() => {
+        if (kept === first) kept = null;
+      });
+    }
+    return kept.then((k) => k.version);
+  };
+  const refresh = () => {
+    refreshing ??= (async () => {
+      const next = await read(await kept?.catch(() => undefined));
+      kept = Promise.resolve(next);
+    })().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  };
+  return { current, refresh };
 };

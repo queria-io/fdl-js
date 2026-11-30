@@ -71,7 +71,15 @@ Each retries a failed request once. A store is three functions (`text`, `size`, 
 
 ## Caching
 
-- Refs move. `refreshing(() => open(store), 5 * 60_000)` keeps the version for five minutes and keeps the last one when a ref cannot be read for a moment. Pass `{ onError }` to see those failures
+- Refs move. `openRef(store, "refs/heads/main")` opens a ref for a long-running reader, as an Iceberg table is opened: `current()` gives the version it holds, and `refresh()` reads the ref again and, only when it moved, the version it names. When a refresh fails, `current()` keeps the last version. The reader decides when to refresh; in Workers, answer with `current()` and pass `refresh()` to `ctx.waitUntil`, so each request checks the ref without waiting for it:
+
+  ```ts
+  const main = openRef(store, "refs/heads/main");
+  // in fetch
+  const version = await main.current();
+  ctx.waitUntil(main.refresh().catch(console.error));
+  ```
+
 - Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet`. With `footer_bytes` in `tables.json`, an uncached footer is one read
 
 ## Retention

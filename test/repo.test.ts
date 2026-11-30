@@ -5,7 +5,7 @@ import {
   defaultBranch,
   open,
   readVersion,
-  refreshing,
+  openRef,
   viewNames,
   viewOf,
   resolve,
@@ -250,30 +250,59 @@ describe("tables.json", () => {
   });
 });
 
-describe("refreshing", () => {
-  it("keeps the result for the ttl and the last one when a reload fails", async () => {
-    let t = 0;
-    let calls = 0;
-    let fail = false;
-    const errors: string[] = [];
-    const get = refreshing(
-      async () => {
-        calls += 1;
-        if (fail) throw new Error("down");
-        return calls;
+describe("openRef", () => {
+  // The fixture with refs/heads/main moved by the test, counting the keys read
+  const moving = async () => {
+    const { first, second } = await versions();
+    let main: string | null = `${first}\n`;
+    const reads: string[] = [];
+    const moved: Store = {
+      ...store,
+      text: async (key) => {
+        reads.push(key);
+        return key === "refs/heads/main" ? main : store.text(key);
       },
-      100,
-      { now: () => t, onError: (e) => errors.push(String(e)) },
-    );
-    expect(await get()).toBe(1);
-    t = 50;
-    expect(await get()).toBe(1);
-    t = 150;
-    fail = true;
-    expect(await get()).toBe(1);
-    expect(errors).toEqual(["Error: down"]);
-    t = 300;
-    fail = false;
-    expect(await get()).toBe(3);
+    };
+    return { first, second, reads, moved, move: (to: string | null) => (main = to) };
+  };
+
+  it("keeps the version until refresh, and reads only the ref when it has not moved", async () => {
+    const { first, reads, moved } = await moving();
+    const main = openRef(moved, "refs/heads/main");
+    expect((await main.current()).record.id).toBe(first);
+    reads.length = 0;
+    await main.refresh();
+    expect((await main.current()).record.id).toBe(first);
+    expect(reads).toEqual(["refs/heads/main"]);
+  });
+
+  it("reads the version the ref moved to", async () => {
+    const { second, moved, move } = await moving();
+    const main = openRef(moved, "refs/heads/main");
+    await main.current();
+    move(`${second}\n`);
+    expect((await main.current()).record.seq).toBe(1);
+    await main.refresh();
+    expect((await main.current()).record.id).toBe(second);
+  });
+
+  it("keeps the last version when a refresh fails, and runs one refresh at a time", async () => {
+    const { first, moved, move } = await moving();
+    const main = openRef(moved, "refs/heads/main");
+    await main.current();
+    move(null);
+    const a = main.refresh();
+    expect(main.refresh()).toBe(a);
+    await expect(a).rejects.toThrow(FdlError);
+    expect((await main.current()).record.id).toBe(first);
+  });
+
+  it("reads again after the first read fails", async () => {
+    const { first, moved, move } = await moving();
+    move(null);
+    const main = openRef(moved, "refs/heads/main");
+    await expect(main.current()).rejects.toThrow(FdlError);
+    move(`${first}\n`);
+    expect((await main.current()).record.id).toBe(first);
   });
 });

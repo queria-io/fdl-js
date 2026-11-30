@@ -267,45 +267,46 @@ export const tableFiles = (
   }));
 };
 
-export type RefreshingOptions = {
-  /** Called when a reload fails and the last result is kept, so the failure can be logged */
-  onError?: (error: unknown) => void;
+/** A ref opened for a long-running reader, like an Iceberg table: it keeps a version until refreshed */
+export type Ref = {
+  /** The version the ref named when last read. The first call reads it */
+  current: () => Promise<Version>;
+  /**
+   * Reads the ref again and, only when it moved, the version it names. One refresh runs at a time.
+   * When it fails, current keeps the last version
+   */
+  refresh: () => Promise<void>;
 };
 
-/** Keeps work running after the response is sent, such as ctx.waitUntil in Cloudflare Workers */
-export type WaitUntil = (work: Promise<unknown>) => void;
-
 /**
- * Wraps load so that every call returns the last result at once and runs load again in the
- * background, so no caller waits for a reload; pass waitUntil to keep that reload running after
- * the response. One reload runs at a time. When a reload fails, the last result is kept and the
- * failure goes to onError. Only the first load is waited for; when it fails, the returned promise
- * rejects and the next call loads again
+ * Opens ref for reading again and again. A reader answers with current() at once and passes
+ * refresh() to ctx.waitUntil (Workers), so it sees a moved ref without waiting for it
  */
-export const refreshing = <T>(load: () => Promise<T>, { onError }: RefreshingOptions = {}) => {
-  let kept: Promise<T> | null = null;
-  let reloading = false;
-  return (waitUntil?: WaitUntil): Promise<T> => {
+export const openRef = (store: Store, ref = "HEAD"): Ref => {
+  let kept: Promise<{ id: string; version: Version }> | null = null;
+  let refreshing: Promise<void> | null = null;
+  const read = async (last?: { id: string; version: Version }) => {
+    const id = await resolve(store, ref);
+    return last?.id === id ? last : { id, version: await readVersion(store, id) };
+  };
+  const current = () => {
     if (kept === null) {
-      const first = load();
+      const first = read();
       kept = first;
       first.catch(() => {
         if (kept === first) kept = null;
       });
-      return first;
     }
-    if (!reloading) {
-      reloading = true;
-      const reload = load()
-        .then((value) => {
-          kept = Promise.resolve(value);
-        })
-        .catch((error: unknown) => onError?.(error))
-        .finally(() => {
-          reloading = false;
-        });
-      waitUntil?.(reload);
-    }
-    return kept;
+    return kept.then((k) => k.version);
   };
+  const refresh = () => {
+    refreshing ??= (async () => {
+      const next = await read(await kept?.catch(() => undefined));
+      kept = Promise.resolve(next);
+    })().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  };
+  return { current, refresh };
 };

@@ -71,7 +71,7 @@ Each retries a failed request once. A store is three functions (`text`, `size`, 
 
 ## Caching
 
-- Refs move. `refreshing(() => open(store), 5 * 60_000)` keeps the version for five minutes and keeps the last one when a ref cannot be read for a moment. Pass `{ onError }` to see those failures
+- Refs move. `refreshing(() => open(store), 5 * 60_000)` keeps the version for five minutes, then reloads it in the background while still answering with the last one, and keeps the last one when a ref cannot be read for a moment. Call the result with `ctx.waitUntil` so the reload keeps running after the response, and pass `{ onError }` to see failed reloads
 - Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet`. With `footer_bytes` in `tables.json`, an uncached footer is one read
 
 ## Retention

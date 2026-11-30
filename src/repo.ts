@@ -273,10 +273,15 @@ export type RefreshingOptions = {
   now?: () => number;
 };
 
+/** Keeps work running after the response is sent, such as ctx.waitUntil in Cloudflare Workers */
+export type WaitUntil = (work: Promise<unknown>) => void;
+
 /**
- * Wraps load so that its result is kept for ttlMs. When a reload fails, the last result is
- * used until the next try, so a ref that cannot be read for a moment does not stop a reader.
- * The failure goes to onError; with no last result, the returned promise rejects instead
+ * Wraps load so that its result is kept for ttlMs. After ttlMs, the last result is still returned
+ * at once and load runs in the background, so no caller waits for a reload; pass waitUntil to keep
+ * that reload running after the response. When a reload fails, the last result is used until the
+ * next try, and the failure goes to onError. Only the first load is waited for; when it fails, the
+ * returned promise rejects and the next call loads again
  */
 export const refreshing = <T>(
   load: () => Promise<T>,
@@ -284,20 +289,32 @@ export const refreshing = <T>(
   { onError, now = () => Date.now() }: RefreshingOptions = {},
 ) => {
   let kept: { at: number; value: Promise<T> } | null = null;
-  return (): Promise<T> => {
-    if (kept && now() - kept.at < ttlMs) return kept.value;
-    const previous = kept?.value;
-    const value = previous
-      ? load().catch((error: unknown) => {
-          onError?.(error);
-          return previous;
+  let reloading = false;
+  return (waitUntil?: WaitUntil): Promise<T> => {
+    if (kept === null) {
+      const entry = { at: now(), value: load() };
+      kept = entry;
+      entry.value.catch(() => {
+        if (kept === entry) kept = null;
+      });
+      return entry.value;
+    }
+    if (!reloading && now() - kept.at >= ttlMs) {
+      reloading = true;
+      const last = kept;
+      const reload = load()
+        .then((value) => {
+          kept = { at: now(), value: Promise.resolve(value) };
         })
-      : load();
-    const entry = { at: now(), value };
-    kept = entry;
-    value.catch(() => {
-      if (kept === entry) kept = null;
-    });
-    return value;
+        .catch((error: unknown) => {
+          onError?.(error);
+          kept = { at: now(), value: last.value };
+        })
+        .finally(() => {
+          reloading = false;
+        });
+      waitUntil?.(reload);
+    }
+    return kept.value;
   };
 };

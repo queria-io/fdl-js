@@ -270,51 +270,42 @@ export const tableFiles = (
 export type RefreshingOptions = {
   /** Called when a reload fails and the last result is kept, so the failure can be logged */
   onError?: (error: unknown) => void;
-  now?: () => number;
 };
 
 /** Keeps work running after the response is sent, such as ctx.waitUntil in Cloudflare Workers */
 export type WaitUntil = (work: Promise<unknown>) => void;
 
 /**
- * Wraps load so that its result is kept for ttlMs. After ttlMs, the last result is still returned
- * at once and load runs in the background, so no caller waits for a reload; pass waitUntil to keep
- * that reload running after the response. When a reload fails, the last result is used until the
- * next try, and the failure goes to onError. Only the first load is waited for; when it fails, the
- * returned promise rejects and the next call loads again
+ * Wraps load so that every call returns the last result at once and runs load again in the
+ * background, so no caller waits for a reload; pass waitUntil to keep that reload running after
+ * the response. One reload runs at a time. When a reload fails, the last result is kept and the
+ * failure goes to onError. Only the first load is waited for; when it fails, the returned promise
+ * rejects and the next call loads again
  */
-export const refreshing = <T>(
-  load: () => Promise<T>,
-  ttlMs: number,
-  { onError, now = () => Date.now() }: RefreshingOptions = {},
-) => {
-  let kept: { at: number; value: Promise<T> } | null = null;
+export const refreshing = <T>(load: () => Promise<T>, { onError }: RefreshingOptions = {}) => {
+  let kept: Promise<T> | null = null;
   let reloading = false;
   return (waitUntil?: WaitUntil): Promise<T> => {
     if (kept === null) {
-      const entry = { at: now(), value: load() };
-      kept = entry;
-      entry.value.catch(() => {
-        if (kept === entry) kept = null;
+      const first = load();
+      kept = first;
+      first.catch(() => {
+        if (kept === first) kept = null;
       });
-      return entry.value;
+      return first;
     }
-    if (!reloading && now() - kept.at >= ttlMs) {
+    if (!reloading) {
       reloading = true;
-      const last = kept;
       const reload = load()
         .then((value) => {
-          kept = { at: now(), value: Promise.resolve(value) };
+          kept = Promise.resolve(value);
         })
-        .catch((error: unknown) => {
-          onError?.(error);
-          kept = { at: now(), value: last.value };
-        })
+        .catch((error: unknown) => onError?.(error))
         .finally(() => {
           reloading = false;
         });
       waitUntil?.(reload);
     }
-    return kept.value;
+    return kept;
   };
 };

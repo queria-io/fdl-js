@@ -251,23 +251,15 @@ describe("tables.json", () => {
 });
 
 describe("refreshing", () => {
-  it("keeps the result for the ttl, then reloads in the background without waiting", async () => {
-    let t = 0;
+  it("returns the last result at once and reloads in the background on every call", async () => {
     let calls = 0;
     let release = () => {};
-    const get = refreshing(
-      () => {
-        calls += 1;
-        const n = calls;
-        return n === 1 ? Promise.resolve(n) : new Promise<number>((r) => (release = () => r(n)));
-      },
-      100,
-      { now: () => t },
-    );
+    const get = refreshing(() => {
+      calls += 1;
+      const n = calls;
+      return n === 1 ? Promise.resolve(n) : new Promise<number>((r) => (release = () => r(n)));
+    });
     expect(await get()).toBe(1);
-    t = 50;
-    expect(await get()).toBe(1);
-    t = 150;
     const work: Promise<unknown>[] = [];
     expect(await get((w) => work.push(w))).toBe(1);
     expect(await get()).toBe(1);
@@ -278,30 +270,27 @@ describe("refreshing", () => {
   });
 
   it("keeps the last result when a reload fails", async () => {
-    let t = 0;
+    let value = 0;
     let fail = false;
     const errors: string[] = [];
     const get = refreshing(
       async () => {
         if (fail) throw new Error("down");
-        return t;
+        return value;
       },
-      100,
-      { now: () => t, onError: (e) => errors.push(String(e)) },
+      { onError: (e) => errors.push(String(e)) },
     );
     expect(await get()).toBe(0);
-    t = 150;
+    value = 1;
     fail = true;
     const work: Promise<unknown>[] = [];
     expect(await get((w) => work.push(w))).toBe(0);
     await Promise.all(work);
-    expect(await get()).toBe(0);
     expect(errors).toEqual(["Error: down"]);
-    t = 300;
     fail = false;
     expect(await get((w) => work.push(w))).toBe(0);
     await Promise.all(work);
-    expect(await get()).toBe(300);
+    expect(await get()).toBe(1);
   });
 
   it("loads again after the first load fails", async () => {
@@ -309,7 +298,7 @@ describe("refreshing", () => {
     const get = refreshing(async () => {
       if (fail) throw new Error("down");
       return "ok";
-    }, 100);
+    });
     await expect(get()).rejects.toThrow("down");
     fail = false;
     expect(await get()).toBe("ok");

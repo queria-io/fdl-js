@@ -69,6 +69,21 @@ A store is where the dataset's root is. Keys are the layout's paths (`fdl.json`,
 
 Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines.
 
+## Copying a dataset to your own bucket
+
+`fdl-js mirror` copies the version a dataset's default branch holds to an S3-compatible bucket (R2, S3, MinIO), so that readers like the ones above read your copy instead of the origin. It copies the data files, then the version's files, then `fdl.json` and the refs, so a reader never follows a ref to a version that is not all there. See [Mirrors](https://fdl.queria.io/guides/mirrors).
+
+```bash
+export AWS_ENDPOINT_URL=https://<account>.r2.cloudflarestorage.com
+export AWS_ACCESS_KEY_ID=…
+export AWS_SECRET_ACCESS_KEY=…
+npx @queria-io/fdl-js mirror https://data.queria.io/datasets/queria/geocoder/ s3://my-bucket/datasets/queria/geocoder/
+```
+
+Run it again to follow the origin: files that are already there are skipped, and new data files and refs are copied. Requests to the origin are spaced out to 200 a minute (`--per-minute N`), which stays under a host's per-IP limit. `--prune` deletes the files in the bucket that the copied version does not read. A dataset with asset columns is refused.
+
+From code, `mirror(origin, sink, options)` from `@queria-io/fdl-js/mirror` takes any `Sink` (`size`, `put`, and `list` and `delete` for prune), and `s3Sink` from `@queria-io/fdl-js/s3` is the S3 one.
+
 ## Caching
 
 - Refs move. `openRef(store, "refs/heads/main")` opens a ref for a long-running reader, as an Iceberg table is opened: `current()` gives the version it holds, and `refresh()` reads the ref again and, only when it moved, the version it names. When a refresh fails, `current()` keeps the last version. The reader decides when to refresh; in Workers, answer with `current()` and pass `refresh()` to `ctx.waitUntil`, so each request checks the ref without waiting for it:

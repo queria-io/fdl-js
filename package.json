@@ -15,6 +15,9 @@
     "type": "git",
     "url": "git+https://github.com/queria-io/fdl-js.git"
   },
+  "bin": {
+    "fdl-js": "dist/cli.js"
+  },
   "files": [
     "dist",
     "src"
@@ -33,6 +36,14 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "default": "./dist/node.js"
+    },
+    "./mirror": {
+      "types": "./dist/mirror.d.ts",
+      "default": "./dist/mirror.js"
+    },
+    "./s3": {
+      "types": "./dist/s3.d.ts",
+      "default": "./dist/s3.js"
     }
   },
   "publishConfig": {

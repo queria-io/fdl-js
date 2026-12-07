@@ -278,6 +278,9 @@ export type Ref = {
   refresh: () => Promise<void>;
 };
 
+/** How long a refresh may run before another one is allowed (see openRef) */
+const REFRESH_TIMEOUT_MS = 60_000;
+
 /**
  * Opens ref for reading again and again. A reader answers with current() at once and passes
  * refresh() to ctx.waitUntil (Workers), so it sees a moved ref without waiting for it.
@@ -285,11 +288,13 @@ export type Ref = {
  * Only finished reads are kept and shared. On Workers, a Promise started by one request never
  * settles in another once the first request ends (a client that cancels, for example), so a read
  * still in flight is never handed to a second caller: callers that come before the first read
- * finishes each read the ref themselves, and a refresh() while one is running does nothing.
+ * finishes each read the ref themselves, and a refresh() while one is running does nothing (unless
+ * that one has run for over a minute: its request may have been cut off, so it would never end).
  */
 export const openRef = (store: Store, ref = "HEAD"): Ref => {
   let kept: { id: string; version: Version } | null = null;
-  let refreshing = false;
+  /** When the running refresh started. A refresh whose request was cut off never ends, so it is given up after a while */
+  let refreshing: number | null = null;
   const read = async () => {
     const id = await resolve(store, ref);
     const last = kept;
@@ -299,12 +304,13 @@ export const openRef = (store: Store, ref = "HEAD"): Ref => {
   };
   const current = async () => (kept ?? (await read())).version;
   const refresh = async () => {
-    if (refreshing) return;
-    refreshing = true;
+    if (refreshing !== null && Date.now() - refreshing < REFRESH_TIMEOUT_MS) return;
+    const started = Date.now();
+    refreshing = started;
     try {
       await read();
     } finally {
-      refreshing = false;
+      if (refreshing === started) refreshing = null;
     }
   };
   return { current, refresh };

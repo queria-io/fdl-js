@@ -280,33 +280,32 @@ export type Ref = {
 
 /**
  * Opens ref for reading again and again. A reader answers with current() at once and passes
- * refresh() to ctx.waitUntil (Workers), so it sees a moved ref without waiting for it
+ * refresh() to ctx.waitUntil (Workers), so it sees a moved ref without waiting for it.
+ *
+ * Only finished reads are kept and shared. On Workers, a Promise started by one request never
+ * settles in another once the first request ends (a client that cancels, for example), so a read
+ * still in flight is never handed to a second caller: callers that come before the first read
+ * finishes each read the ref themselves, and a refresh() while one is running does nothing.
  */
 export const openRef = (store: Store, ref = "HEAD"): Ref => {
-  let kept: Promise<{ id: string; version: Version }> | null = null;
-  let refreshing: Promise<void> | null = null;
-  const read = async (last?: { id: string; version: Version }) => {
+  let kept: { id: string; version: Version } | null = null;
+  let refreshing = false;
+  const read = async () => {
     const id = await resolve(store, ref);
-    return last?.id === id ? last : { id, version: await readVersion(store, id) };
+    const last = kept;
+    const next = last?.id === id ? last : { id, version: await readVersion(store, id) };
+    kept = next;
+    return next;
   };
-  const current = () => {
-    if (kept === null) {
-      const first = read();
-      kept = first;
-      first.catch(() => {
-        if (kept === first) kept = null;
-      });
+  const current = async () => (kept ?? (await read())).version;
+  const refresh = async () => {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      await read();
+    } finally {
+      refreshing = false;
     }
-    return kept.then((k) => k.version);
-  };
-  const refresh = () => {
-    refreshing ??= (async () => {
-      const next = await read(await kept?.catch(() => undefined));
-      kept = Promise.resolve(next);
-    })().finally(() => {
-      refreshing = null;
-    });
-    return refreshing;
   };
   return { current, refresh };
 };

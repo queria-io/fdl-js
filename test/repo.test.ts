@@ -292,9 +292,24 @@ describe("openRef", () => {
     await main.current();
     move(null);
     const a = main.refresh();
-    expect(main.refresh()).toBe(a);
+    await expect(main.refresh()).resolves.toBeUndefined();
     await expect(a).rejects.toThrow(FdlError);
     expect((await main.current()).record.id).toBe(first);
+  });
+
+  it("does not hand a read in flight to another caller", async () => {
+    const { first, moved } = await moving();
+    // The first caller's read never settles, as when its request on Workers has ended
+    let hang = true;
+    const stuck: Store = {
+      ...moved,
+      text: (key) => (hang ? new Promise(() => {}) : moved.text(key)),
+    };
+    const main = openRef(stuck, "refs/heads/main");
+    const never = main.current();
+    hang = false;
+    expect((await main.current()).record.id).toBe(first);
+    expect(never).toBeInstanceOf(Promise);
   });
 
   it("reads again after the first read fails", async () => {

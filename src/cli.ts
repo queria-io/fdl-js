@@ -43,6 +43,10 @@ const main = async (args: string[]) => {
     region: env.AWS_REGION ?? "auto",
   });
   const perMinute = Number(flag(args, "--per-minute") ?? 200);
+  if (!Number.isFinite(perMinute) || perMinute <= 0) {
+    console.error("--per-minute takes a positive number");
+    return 2;
+  }
   const result = await mirror(origin, sink, {
     perMinute,
     prune: args.includes("--prune"),

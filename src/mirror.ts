@@ -137,6 +137,8 @@ export const mirror = async (
     if (bytes === undefined ? there !== null : there === bytes) return;
     const res = await f(root + key);
     if (!res.ok || !res.body) throw new Error(`${res.status} ${root}${key}`);
+    if (res.headers.get("content-encoding"))
+      throw new Error(`${root}${key} is served with content-encoding, so its length is not the file's`);
     const length = Number(res.headers.get("content-length"));
     if (!Number.isFinite(length)) throw new Error(`no content-length for ${root}${key}`);
     if (bytes !== undefined && length !== bytes)

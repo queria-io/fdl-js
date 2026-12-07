@@ -3,6 +3,7 @@
 // data files, the version's version.json, tables.json and metadata.db, fdl.json, HEAD and the default branch.
 // Requests to the origin are spaced out so that a copy stays under a host's rate limit
 import { createHash } from "node:crypto";
+import { type AssetValues, readAssetValues } from "./maintain.js";
 import {
   FdlError,
   type Version,
@@ -31,6 +32,8 @@ export type MirrorOptions = {
   concurrency?: number;
   /** Delete files in the copy that the copied version does not read */
   prune?: boolean;
+  /** Reads the values of a table's asset columns (default: reads the Parquet files over HTTP) */
+  assetValues?: AssetValues;
   fetch?: typeof fetch;
   log?: (line: string) => void;
 };
@@ -41,6 +44,11 @@ export type MirrorResult = {
   skipped: number;
   deleted: string[];
 };
+
+/** The most one PUT takes in R2 and S3 (5 GiB) */
+const MAX_PUT = 5 * 1024 ** 3;
+
+const SHA256 = /^[0-9a-f]{64}$/;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -96,6 +104,7 @@ export const mirror = async (
     perMinute = 200,
     concurrency = 4,
     prune = false,
+    assetValues = readAssetValues,
     fetch: base = fetch,
     log = () => {},
   }: MirrorOptions = {},
@@ -110,12 +119,6 @@ export const mirror = async (
     store.text("HEAD"),
   ]);
   const version = await readVersion(store, id, config);
-  const withAssets = Object.entries(version.files.tables).filter(([, t]) => t.assets?.length);
-  if (withAssets.length > 0)
-    throw new FdlError(
-      `${withAssets.map(([n]) => n).join(", ")} have asset columns, which mirror does not copy yet`,
-    );
-
   const read = async (key: string): Promise<Uint8Array | null> => {
     const res = await f(root + key);
     if (res.status === 404) return null;
@@ -128,22 +131,48 @@ export const mirror = async (
     return bytes;
   };
   const copied: string[] = [];
-  const copy = async (key: string, bytes: number): Promise<boolean> => {
-    if ((await sink.size(key)) === bytes) return false;
+  /** Copies a file the sink lacks. A file whose size tables.json gives is also copied again when the size differs; an asset is named by its sha256, so it is there or not */
+  const copy = async (key: string, bytes?: number): Promise<void> => {
+    const there = await sink.size(key);
+    if (bytes === undefined ? there !== null : there === bytes) return;
     const res = await f(root + key);
     if (!res.ok || !res.body) throw new Error(`${res.status} ${root}${key}`);
-    const length = Number(res.headers.get("content-length") ?? bytes);
-    if (length !== bytes) throw new Error(`${key} is ${length} bytes, tables.json says ${bytes}`);
-    await sink.put(key, res.body, bytes);
+    const length = Number(res.headers.get("content-length"));
+    if (!Number.isFinite(length)) throw new Error(`no content-length for ${root}${key}`);
+    if (bytes !== undefined && length !== bytes)
+      throw new Error(`${key} is ${length} bytes, tables.json says ${bytes}`);
+    if (length > MAX_PUT) throw new Error(`${key} is ${length} bytes, more than one upload takes`);
+    await sink.put(key, res.body, length);
     copied.push(key);
-    log(`copied ${key} (${bytes} bytes)`);
-    return true;
+    log(`copied ${key} (${length} bytes)`);
   };
 
   // The same order a push writes, so a reader of the copy never follows a ref to a version that is not all there:
   // data files, the version's files (version.json last), fdl.json, then the refs
   const data = filesOf(version);
-  await chunks([...data], concurrency).reduce(
+  // The assets the rows of the asset columns point at (assets/<sha256>)
+  const declared = Object.entries(version.files.tables).flatMap(([table, t]) =>
+    t.assets?.length ? [{ table, columns: t.assets }] : [],
+  );
+  const assets = [
+    ...new Set(
+      (
+        await Promise.all(
+          declared.map(({ table, columns }) =>
+            assetValues(store, { id, config, files: version.files }, table, columns),
+          ),
+        )
+      )
+        .flat()
+        .filter((v): v is string => typeof v === "string" && SHA256.test(v))
+        .map((v) => `assets/${v}`),
+    ),
+  ];
+  const wanted: [string, number | undefined][] = [
+    ...data,
+    ...assets.map((k) => [k, undefined] as [string, number | undefined]),
+  ];
+  await chunks(wanted, concurrency).reduce(
     (done, group) =>
       done.then(() => Promise.all(group.map(([key, bytes]) => copy(key, bytes))).then(() => {})),
     Promise.resolve(),
@@ -167,11 +196,13 @@ export const mirror = async (
   await put(branch, text(`${id}\n`));
   await put("HEAD", text(headText ?? `ref: ${branch}\n`));
 
-  const deleted = prune ? await prunedKeys(sink, new Set(data.keys()), config.data_dir, id) : [];
+  const deleted = prune
+    ? await prunedKeys(sink, new Set(wanted.map(([key]) => key)), config.data_dir, id)
+    : [];
   return {
     version: id,
     copied,
-    skipped: data.size - copied.filter((k) => data.has(k)).length,
+    skipped: wanted.length - copied.filter((k) => wanted.some(([key]) => key === k)).length,
     deleted,
   };
 };
@@ -184,9 +215,13 @@ const prunedKeys = async (
 ): Promise<string[]> => {
   if (!sink.list || !sink.delete)
     throw new FdlError("the destination cannot list and delete, so it cannot prune");
-  const [stale, versions] = await Promise.all([sink.list(dataDir), sink.list("versions/")]);
+  const [stale, assets, versions] = await Promise.all([
+    sink.list(dataDir),
+    sink.list("assets/"),
+    sink.list("versions/"),
+  ]);
   const keys = [
-    ...stale.filter((k) => !wanted.has(k)),
+    ...[...stale, ...assets].filter((k) => !wanted.has(k)),
     ...versions.filter((k) => !k.startsWith(`versions/${id}/`)),
   ];
   await chunks(keys, 16).reduce(

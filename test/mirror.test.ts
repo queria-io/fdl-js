@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { mirror, type Sink } from "../src/mirror.js";
@@ -48,6 +49,39 @@ describe("mirror", () => {
     const second = await mirror("https://example.org/lake/", sink, options);
     expect(second.copied.some((k) => k.startsWith("tables/"))).toBe(false);
     expect(second.skipped).toBeGreaterThan(0);
+  });
+
+  it("copies the assets the asset columns point at, and keeps them when pruning", async () => {
+    const sink = memory();
+    const sha = "a".repeat(64);
+    const id = "01a206ae-2eac-7320-a8e3-9ad547aa02cc";
+    const read = async (path: string) => readFile(`${dir}versions/${id}/${path}`, "utf8");
+    const tables = JSON.parse(await read("tables.json"));
+    const first = Object.keys(tables.tables)[0]!;
+    tables.tables[first].assets = ["tile"];
+    const tablesText = JSON.stringify(tables);
+    const record = JSON.parse(await read("version.json"));
+    record.tables = {
+      bytes: tablesText.length,
+      sha256: createHash("sha256").update(tablesText).digest("hex"),
+    };
+    const serve: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith(`versions/${id}/tables.json`)) return new Response(tablesText);
+      if (url.endsWith(`versions/${id}/version.json`)) return new Response(JSON.stringify(record));
+      if (url.endsWith(`assets/${sha}`))
+        return new Response("tile", { headers: { "content-length": "4" } });
+      return origin(input, init);
+    };
+    sink.files.set(`assets/${"b".repeat(64)}`, new Uint8Array(1));
+    const result = await mirror("https://example.org/lake/", sink, {
+      ...options,
+      fetch: serve,
+      assetValues: async () => [sha, null, "not a hash"],
+      prune: true,
+    });
+    expect(new TextDecoder().decode(sink.files.get(`assets/${sha}`))).toBe("tile");
+    expect(result.deleted).toEqual([`assets/${"b".repeat(64)}`]);
   });
 
   it("prunes files the copied version does not read", async () => {

@@ -80,7 +80,7 @@ export AWS_SECRET_ACCESS_KEY=…
 npx @queria-io/fdl-js mirror https://data.queria.io/datasets/queria/geocoder/ s3://my-bucket/datasets/queria/geocoder/
 ```
 
-Run it again to follow the origin: files that are already there are skipped, and new data files and refs are copied. Requests to the origin are spaced out to 200 a minute (`--per-minute N`), which stays under a host's per-IP limit. `--prune` deletes the files in the bucket that the copied version does not read. A dataset with asset columns is refused.
+The assets that the rows of asset columns point at (`assets/<sha256>`) are copied too, one request each, in one upload (up to 5 GiB). Run it again to follow the origin: files that are already there are skipped, and new data files and refs are copied. Requests to the origin are spaced out to 200 a minute (`--per-minute N`), which stays under a host's per-IP limit. `--prune` deletes the files in the bucket that the copied version does not read.
 
 From code, `mirror(origin, sink, options)` from `@queria-io/fdl-js/mirror` takes any `Sink` (`size`, `put`, and `list` and `delete` for prune), and `s3Sink` from `@queria-io/fdl-js/s3` is the S3 one.
 

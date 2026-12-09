@@ -1,4 +1,4 @@
-# fdl-js
+# @queria-io/fdl
 
 Read DuckLake tables published as [FDL](https://fdl.queria.io) datasets from JavaScript, without DuckDB: resolve a ref to a version, list the data files of its tables from `tables.json`, and read the Parquet files by range with [hyparquet](https://github.com/hyparam/hyparquet). It runs in Cloudflare Workers, browsers and Node.
 
@@ -7,7 +7,7 @@ Reading never writes to the store; only the [retention](#retention) functions fo
 ## Install
 
 ```bash
-npm install @queria-io/fdl-js
+npm install @queria-io/fdl
 ```
 
 It is an ES module with type definitions, for Node 20 or later and any bundler.
@@ -15,7 +15,7 @@ It is an ES module with type definitions, for Node 20 or later and any bundler.
 ## Use
 
 ```ts
-import { httpStore, open, openParquet, readWhere, tableFiles } from "@queria-io/fdl-js";
+import { httpStore, open, openParquet, readWhere, tableFiles } from "@queria-io/fdl";
 
 const store = httpStore("https://data.example.org/towns/");
 const version = await open(store); // HEAD, or open(store, "2025-final"), or a version ID
@@ -42,11 +42,11 @@ Strings compare in code point order, as Parquet's statistics do, and null matche
 
 ## Attaching in DuckDB
 
-`@queria-io/fdl-js/duckdb` gives the statements to read datasets in DuckDB, as [Reading](https://fdl.queria.io/spec/reading) describes. It does not run DuckDB: run the statements wherever yours is (WASM, Node, a server).
+`@queria-io/fdl/duckdb` gives the statements to read datasets in DuckDB, as [Reading](https://fdl.queria.io/spec/reading) describes. It does not run DuckDB: run the statements wherever yours is (WASM, Node, a server).
 
 ```ts
-import { httpStore } from "@queria-io/fdl-js";
-import { attachSql, planAttach } from "@queria-io/fdl-js/duckdb";
+import { httpStore } from "@queria-io/fdl";
+import { attachSql, planAttach } from "@queria-io/fdl/duckdb";
 
 const plan = await planAttach((url) => httpStore(url), {
   towns: { url: "https://data.example.org/towns/" },
@@ -65,7 +65,7 @@ A store is where the dataset's root is. Keys are the layout's paths (`fdl.json`,
 | --- | --- |
 | `httpStore(root, { fetch, headers })` | A URL, with `Range` requests |
 | `r2Store(bucket, prefix)` | An R2 binding in Workers |
-| `fileStore(dir)` from `@queria-io/fdl-js/node` | A local folder |
+| `fileStore(dir)` from `@queria-io/fdl/node` | A local folder |
 
 Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines.
 

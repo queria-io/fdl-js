@@ -1,5 +1,5 @@
 {
-  "name": "@queria-io/fdl-js",
+  "name": "@queria-io/fdl",
   "version": "0.0.0-semantic-release",
   "description": "Read DuckLake tables published as FDL datasets, without DuckDB: resolve refs, list a version's files and read Parquet by range",
   "keywords": [

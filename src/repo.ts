@@ -3,8 +3,10 @@
 // the metadata is never opened
 import { NotFoundError, type Store } from "./store.js";
 
-/** The FDL major versions this reader knows */
-const KNOWN_MAJOR = "0";
+/** The FDL major version this reader knows. It reads every minor version of it */
+const KNOWN_MAJOR = "1";
+/** The draft of 1.0, read as 1.0: it has the same form */
+const DRAFT = "0.1";
 
 export class FdlError extends Error {}
 
@@ -113,7 +115,7 @@ const json = async <T>(store: Store, key: string): Promise<T> =>
   JSON.parse(await required(store, key)) as T;
 
 const checkMajor = (fdl: string, what: string) => {
-  if (fdl.split(".")[0] !== KNOWN_MAJOR)
+  if (fdl !== DRAFT && fdl.split(".")[0] !== KNOWN_MAJOR)
     throw new FdlError(`${what} is FDL ${fdl}, unknown to this reader`);
 };
 

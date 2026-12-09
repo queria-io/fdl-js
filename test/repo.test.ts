@@ -128,9 +128,13 @@ describe("readVersion", () => {
     await expect(readVersion(s, second)).rejects.toThrow(/past retention/);
   });
 
-  it("refuses an unknown major version", async () => {
-    const s = patched({ "fdl.json": '{"fdl":"1.0"}' });
-    await expect(open(s)).rejects.toThrow(/unknown/);
+  it("reads 1.x and the draft 0.1, and refuses another major version", async () => {
+    for (const fdl of ["0.1", "1.0", "1.3"])
+      await expect(open(patched({ "fdl.json": JSON.stringify({ fdl }) }))).resolves.toBeDefined();
+    for (const fdl of ["0.2", "2.0"])
+      await expect(open(patched({ "fdl.json": JSON.stringify({ fdl }) }))).rejects.toThrow(
+        /unknown/,
+      );
   });
 
   it("refuses a version without tables.json", async () => {

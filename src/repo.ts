@@ -120,12 +120,16 @@ const checkMajor = (fdl: string, what: string) => {
     throw new FdlError(`${what} is FDL ${fdl}, unknown to this reader`);
 };
 
-// A relative path that stays under the root. Dot segments are also caught percent-encoded,
-// since URLs resolve %2e%2e as ..
+// A relative path that stays under the root: no control characters (URLs drop tabs and newlines),
+// backslashes, query or fragment, and no empty, "." or ".." segment. Dot segments are also caught
+// percent-encoded, since URLs resolve %2e%2e as ..
 const safe = (path: string) =>
-  !path.startsWith("/") &&
-  !path.includes("://") &&
-  !path.replace(/%2e/gi, ".").split(/[/\\]/).includes("..");
+  path !== "" &&
+  ![...path].some((c) => c < " " || c === "\u007f" || c === "\\" || c === "?" || c === "#") &&
+  path
+    .replace(/%2e/gi, ".")
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== ".." && !/%(2f|5c)/i.test(part));
 
 export const readConfig = async (store: Store): Promise<Config> => {
   const raw = await json<Partial<Config>>(store, "fdl.json");
@@ -190,6 +194,8 @@ export const defaultBranch = async (store: Store): Promise<string> => {
 
 /** Reads a version: checks its record and expiry, and reads its tables.json */
 export const readVersion = async (store: Store, id: string, config?: Config): Promise<Version> => {
+  // The ID becomes part of a path
+  if (!isVersionId(id)) throw new FdlError(`not a version ID: ${id}`);
   const dir = `versions/${id}/`;
   const [cfg, text, expired] = await Promise.all([
     config ?? readConfig(store),

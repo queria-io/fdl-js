@@ -80,7 +80,7 @@ Each retries a failed request once. A store is three functions (`text`, `size`, 
   ctx.waitUntil(main.refresh().catch(console.error));
   ```
 
-- Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet`. With `footer_bytes` in `tables.json`, an uncached footer is one read
+- Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet`. With `footer_bytes` in `tables.json`, an uncached footer is one read. Entries are filed under the store's `id` (`httpStore`, `r2Store` and `fileStore` set one), so one cache can serve several datasets; give a store of your own an `id` before it shares a cache
 
 ## Retention
 

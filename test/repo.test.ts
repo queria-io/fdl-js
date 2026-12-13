@@ -336,3 +336,41 @@ describe("openRef", () => {
     expect((await main.current()).record.id).toBe(first);
   });
 });
+
+describe("paths a dataset names", () => {
+  const listing = (path: string) => ({
+    config: { fdl: "0.1" },
+    files: { tables: { "main.t": { files: [{ path, rows: 1, bytes: 1 }] } } },
+  });
+
+  it.each([
+    "a/.\t./.\t./x.parquet",
+    "a/.\n./x.parquet",
+    "x.parquet?sig=1",
+    "x.parquet#frag",
+    "a/%2F../x.parquet",
+    "a\\..\\x.parquet",
+    "a//x.parquet",
+    "./x.parquet",
+    "/x.parquet",
+    "https://elsewhere.example/x.parquet",
+  ])("refuses %j", (path) => {
+    expect(() => tableFiles(listing(path) as never, "main.t")).toThrow(/outside/);
+  });
+
+  it("keeps a path with partitions and other characters", () => {
+    const [file] = tableFiles(
+      listing("main/人口/year=2024/ducklake-a b.parquet") as never,
+      "main.t",
+    )!;
+    expect(file!.key).toBe("tables/main/人口/year=2024/ducklake-a b.parquet");
+  });
+
+  it("refuses a ref that a URL would move elsewhere", async () => {
+    await expect(resolve(store, "refs/heads/.\t./.\t./x")).rejects.toThrow(/no ref/);
+  });
+
+  it("refuses a version ID that is not one", async () => {
+    await expect(readVersion(store, "../../x")).rejects.toThrow(FdlError);
+  });
+});

@@ -34,6 +34,23 @@ await readWhere(parquet, "address", { prefix: "東京都千代田区" }); // LIK
 
 Strings compare in code point order, as Parquet's statistics do, and null matches nothing. For a value or `in`, when min/max leaves more than one row group, `readWhere` also reads the columns' bloom filters (in one request when they are next to each other, as DuckDB writes them) and leaves out the row groups whose filter holds none of the values. DuckDB writes bloom filters only for dictionary-encoded columns, so they help on columns with repeated values that sit in a few row groups, and on values a file does not hold at all.
 
+## Reading a whole table
+
+`readTable` reads a table across all its data files, in the order `tables.json` lists them, without deleted rows, as `readRows` reads each file:
+
+```ts
+import { readTable, rowCount } from "@queria-io/fdl";
+
+rowCount(version, "main.town"); // from tables.json, nothing read
+const page = await readTable(store, version, "main.town", {
+  columns: ["lg_code", "name"],
+  offset: 100,
+  limit: 50,
+});
+```
+
+`offset` and `limit` count rows as the table holds them, after deleted rows are left out. The files wholly before `offset` are skipped by the row counts in `tables.json`, so they are never opened, and within a file only the row groups the range reaches are read. It takes `cache` and `onRead` as `openParquet` does.
+
 ## Views and declarations
 
 `viewNames(version)` lists the views in `tables.json`, and `viewOf(version, "main.town_count")` gives a view's `sql` and the `columns` its query returns, with DuckDB's type names.

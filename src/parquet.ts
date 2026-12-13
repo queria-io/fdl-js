@@ -365,7 +365,8 @@ export const openParquet = async (
 };
 
 export type RowRange = { rowStart: number; rowEnd: number };
-type Value = string | number | bigint;
+/** A value to compare a column with. A Date compares with dates and timestamps */
+type Value = string | number | bigint | boolean | Date;
 
 /**
  * What readWhere matches a column against: a value (=), `{ in: [...] }` (IN), bounds such as
@@ -409,10 +410,13 @@ const unit = (s: string, i: number) => {
   return u >= 0xe000 ? u - 0x800 : u >= 0xd800 ? u + 0x2000 : u;
 };
 
+/** Dates compare by their time */
+const plain = (v: Value) => (v instanceof Date ? v.getTime() : v);
+
 // Strings compare in code point order, which is UTF-8 byte order, the order of Parquet's
 // statistics. JavaScript's < compares UTF-16 code units, which differs past U+FFFF
 const atMost = (a: Value, b: Value): boolean => {
-  if (typeof a !== "string" || typeof b !== "string") return a <= b;
+  if (typeof a !== "string" || typeof b !== "string") return plain(a) <= plain(b);
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     const d = unit(a, i) - unit(b, i);
     if (d !== 0) return d < 0;
@@ -424,6 +428,10 @@ const within = (value: Value, min: unknown, max: unknown) =>
   (min === undefined || min === null || atMost(min as Value, value)) &&
   (max === undefined || max === null || atMost(value, max as Value));
 
+/** Whether a condition is a single value (a Date is one) rather than an object of bounds */
+const isValue = (condition: Condition): condition is Value =>
+  typeof condition !== "object" || condition instanceof Date;
+
 const known = (v: unknown): v is Value => v !== undefined && v !== null;
 const below = (a: Value, b: Value) => !atMost(b, a);
 
@@ -432,7 +440,7 @@ const below = (a: Value, b: Value) => !atMost(b, a);
  * (undefined or null) can hold anything
  */
 const mayHold = (condition: Condition, min: unknown, max: unknown): boolean => {
-  if (typeof condition !== "object") return within(condition, min, max);
+  if (isValue(condition)) return within(condition, min, max);
   if ("in" in condition) return condition.in.some((v) => within(v, min, max));
   if ("prefix" in condition) {
     // The strings with a prefix sort together, from the prefix itself on
@@ -455,7 +463,7 @@ const BOUNDS = new Set(["gt", "gte", "lt", "lte"]);
 
 /** Throws on a condition whose keys do not form one of the shapes of Condition */
 const checkCondition = (condition: Condition): void => {
-  if (typeof condition !== "object") return;
+  if (isValue(condition)) return;
   if (condition === null || Array.isArray(condition))
     throw new Error("a condition is a value or an object such as { in: [...] }");
   const keys = Object.keys(condition);
@@ -470,7 +478,7 @@ const matches =
   (condition: Condition) =>
   (v: unknown): boolean => {
     if (!known(v)) return false;
-    if (typeof condition !== "object") return same(v, condition);
+    if (isValue(condition)) return same(v, condition);
     if ("in" in condition) return condition.in.some((c) => same(v, c));
     if ("prefix" in condition) return typeof v === "string" && v.startsWith(condition.prefix);
     return mayHold(condition, v, v);
@@ -519,7 +527,7 @@ export const rowRangesFor = (
 
 /** The values an equality condition (= or IN) asks for */
 const equalTo = (condition: Condition): readonly Value[] | undefined =>
-  typeof condition !== "object" ? [condition] : "in" in condition ? condition.in : undefined;
+  isValue(condition) ? [condition] : "in" in condition ? condition.in : undefined;
 
 /** Bloom filters closer together than this are read in one request */
 const GAP = 64 * 1024;
@@ -634,11 +642,12 @@ export const readRows = async <T = Record<string, unknown>>(
 
 // INT64 columns come back as bigint; let 5 and 5n match. == compares a bigint with a number
 // by value, and unlike BigInt() it does not throw for 1.5
-const same = (a: unknown, b: Value) =>
+const same = (a: unknown, b: Value): boolean =>
   a === b ||
+  (a instanceof Date && b instanceof Date && a.getTime() === b.getTime()) ||
   ((typeof a === "bigint" || typeof b === "bigint") &&
     (typeof a === "bigint" || typeof a === "number") &&
-    typeof b !== "string" &&
+    (typeof b === "bigint" || typeof b === "number") &&
     // oxlint-disable-next-line eqeqeq
     a == b);
 
@@ -677,4 +686,277 @@ export const readWhere = async <T = Record<string, unknown>>(
     ),
   );
   return rows.flat().filter((row) => match(row[column])) as T[];
+};
+
+/**
+ * What readFilter compares a column with, in hyparquet's filter shape: a value (=, or IS NULL for
+ * null), or operators that must all hold. `$prefix` (LIKE 'xxx%') is fdl-js's own
+ */
+export type Operator = {
+  $eq?: Value | null;
+  $ne?: Value | null;
+  $gt?: Value;
+  $gte?: Value;
+  $lt?: Value;
+  $lte?: Value;
+  $in?: readonly (Value | null)[];
+  $nin?: readonly (Value | null)[];
+  $prefix?: string;
+  $not?: Operator;
+};
+
+/**
+ * Conditions on several columns, in hyparquet's filter shape: `{ a: 1, b: { $gte: 2 } }` (each
+ * column's condition holds), `{ $and: [...] }`, `{ $or: [...] }` and `{ $nor: [...] }`
+ */
+export type Filter =
+  | { $and: readonly Filter[] }
+  | { $or: readonly Filter[] }
+  | { $nor: readonly Filter[] }
+  | { [column: string]: Value | null | Operator };
+
+const OPERATORS = new Set([
+  "$eq",
+  "$ne",
+  "$gt",
+  "$gte",
+  "$lt",
+  "$lte",
+  "$in",
+  "$nin",
+  "$prefix",
+  "$not",
+]);
+const LOGICAL = new Set(["$and", "$or", "$nor"]);
+
+const isOperator = (c: unknown): c is Operator =>
+  typeof c === "object" && c !== null && !(c instanceof Date) && !Array.isArray(c);
+
+/** One column's condition */
+type Leaf = { column: string; condition: Value | null | Operator };
+
+/** A filter as a tree of AND, OR and NOR over column conditions */
+type Clause = { op: "and" | "or" | "nor"; of: Clause[] } | { op: "leaf"; leaf: Leaf };
+
+const checkOperator = (column: string, operator: Operator): void => {
+  for (const [k, v] of Object.entries(operator)) {
+    if (!OPERATORS.has(k)) throw new Error(`${column}: unknown operator ${k}`);
+    if ((k === "$in" || k === "$nin") && !Array.isArray(v))
+      throw new Error(`${column}: ${k} takes a list`);
+    if (k === "$prefix" && typeof v !== "string") throw new Error(`${column}: $prefix takes text`);
+    if (k === "$not") {
+      if (!isOperator(v)) throw new Error(`${column}: $not takes operators`);
+      checkOperator(column, v);
+    }
+  }
+};
+
+/** The filter as a tree, checked: unknown operators and keys are refused */
+const parseFilter = (filter: Filter): Clause => {
+  if (typeof filter !== "object" || filter === null || Array.isArray(filter))
+    throw new Error("a filter is an object such as { a: 1, b: { $gte: 2 } }");
+  const keys = Object.keys(filter);
+  const logical = keys.filter((k) => LOGICAL.has(k));
+  if (logical.length > 0) {
+    if (keys.length !== 1) throw new Error(`${logical[0]} stands alone in its object`);
+    const of = (filter as Record<string, unknown>)[logical[0]!];
+    if (!Array.isArray(of)) throw new Error(`${logical[0]} takes a list of filters`);
+    return { op: logical[0]!.slice(1) as "and" | "or" | "nor", of: of.map(parseFilter) };
+  }
+  const leaves = Object.entries(filter as Record<string, Value | null | Operator>).map(
+    ([column, condition]): Clause => {
+      if (column.startsWith("$")) throw new Error(`unknown operator ${column}`);
+      if (isOperator(condition)) checkOperator(column, condition);
+      return { op: "leaf", leaf: { column, condition } };
+    },
+  );
+  return leaves.length === 1 ? leaves[0]! : { op: "and", of: leaves };
+};
+
+const columnsOf = (node: Clause): string[] =>
+  node.op === "leaf" ? [node.leaf.column] : node.of.flatMap(columnsOf);
+
+/** Whether v equals c, where null equals null alone */
+const equals = (v: unknown, c: Value | null) => (c === null ? !known(v) : known(v) && same(v, c));
+
+/**
+ * Whether a value matches a column's condition. Null matches an equality with null alone ($eq
+ * or $in); every other comparison with null is false, as in SQL. $not matches what its
+ * operators do not
+ */
+const matchesLeaf = (v: unknown, condition: Value | null | Operator): boolean => {
+  if (!isOperator(condition)) return equals(v, condition);
+  return Object.entries(condition).every(([k, c]) => {
+    if (k === "$eq") return equals(v, c as Value | null);
+    if (k === "$ne") return known(v) && (c === null || !same(v, c as Value));
+    if (k === "$in") return (c as (Value | null)[]).some((x) => equals(v, x));
+    if (k === "$nin") return known(v) && !(c as (Value | null)[]).some((x) => equals(v, x));
+    if (k === "$prefix") return typeof v === "string" && v.startsWith(c as string);
+    if (k === "$not") return !matchesLeaf(v, c as Operator);
+    return known(v) && mayHold({ [k.slice(1)]: c as Value }, v, v);
+  });
+};
+
+const matchesNode = (row: Record<string, unknown>, node: Clause): boolean => {
+  if (node.op === "leaf") return matchesLeaf(row[node.leaf.column], node.leaf.condition);
+  if (node.op === "and") return node.of.every((n) => matchesNode(row, n));
+  if (node.op === "or") return node.of.some((n) => matchesNode(row, n));
+  return !node.of.some((n) => matchesNode(row, n));
+};
+
+/** Whether values between min and max can match a column's condition. Unsure is true */
+const mayHoldLeaf = (condition: Value | null | Operator, min: unknown, max: unknown): boolean => {
+  if (!isOperator(condition)) return condition === null || mayHold(condition, min, max);
+  return Object.entries(condition).every(([k, c]) => {
+    if (k === "$eq") return c === null || mayHold(c as Value, min, max);
+    if (k === "$in") {
+      const values = c as (Value | null)[];
+      return values.includes(null) || mayHold({ in: values as Value[] }, min, max);
+    }
+    if (k === "$prefix") return mayHold({ prefix: c as string }, min, max);
+    if (k === "$gt" || k === "$gte" || k === "$lt" || k === "$lte")
+      return mayHold({ [k.slice(1)]: c as Value }, min, max);
+    // $ne, $nin and $not tell little from min and max
+    return true;
+  });
+};
+
+/** A column of the filter as a file holds it */
+type Placed = {
+  /** Its name in the file, or undefined when the file was written before it was added */
+  physical: string | undefined;
+  /** The value every row holds, for a column the file lacks */
+  fill: () => unknown;
+};
+
+const placed = (parquet: ParquetFile, column: string): Placed => {
+  const c = parquet.columns?.find((t) => t.name === column);
+  if (parquet.columns && !c) throw new Error(`no column ${column}`);
+  return c ? { physical: c.physical, fill: c.fill } : { physical: column, fill: () => null };
+};
+
+/** Each row group's min and max of a leaf column, or undefined where they are not known */
+const groupStats = (metadata: FileMetaData, column: string) => {
+  let found: ReturnType<typeof leafColumn>;
+  try {
+    found = leafColumn(metadata, column);
+  } catch {
+    // A struct, list or map column, or one the file lacks: no statistics to go by
+    return metadata.row_groups.map(() => undefined);
+  }
+  const { index, element } = found;
+  const legacy = element.type !== "BYTE_ARRAY" && element.type !== "FIXED_LEN_BYTE_ARRAY";
+  return metadata.row_groups.map((g) => {
+    const stats = g.columns[index]?.meta_data?.statistics;
+    return {
+      min: stats?.min_value ?? (legacy ? stats?.min : undefined),
+      max: stats?.max_value ?? (legacy ? stats?.max : undefined),
+    };
+  });
+};
+
+/** Whether a row group can hold rows that match */
+const mayHoldNode = (
+  node: Clause,
+  group: number,
+  leafMay: (leaf: Leaf, group: number) => boolean,
+): boolean => {
+  if (node.op === "leaf") return leafMay(node.leaf, group);
+  if (node.op === "and") return node.of.every((n) => mayHoldNode(n, group, leafMay));
+  if (node.op === "or") return node.of.some((n) => mayHoldNode(n, group, leafMay));
+  return true;
+};
+
+/** The values the filter needs a column to equal, at its top level (alone or under $and) */
+const equalities = (node: Clause): { column: string; values: Value[] }[] => {
+  const of = (leaf: Leaf): Value[] | undefined => {
+    const c = leaf.condition;
+    if (!isOperator(c)) return c === null ? undefined : [c];
+    if (c.$eq !== undefined && c.$eq !== null) return [c.$eq];
+    if (c.$in && !c.$in.includes(null)) return c.$in as Value[];
+    return undefined;
+  };
+  const leaves =
+    node.op === "leaf"
+      ? [node.leaf]
+      : node.op === "and"
+        ? node.of.flatMap((n) => (n.op === "leaf" ? [n.leaf] : []))
+        : [];
+  return leaves.flatMap((leaf) => {
+    const values = of(leaf);
+    return values ? [{ column: leaf.column, values }] : [];
+  });
+};
+
+/**
+ * The rows that match a filter on several columns, in hyparquet's filter shape:
+ *
+ * ```ts
+ * await readFilter(parquet, { prefecture: "茨城県", population: { $gte: 10000 } });
+ * await readFilter(parquet, { $or: [{ code: { $in: ["08220", "08201"] } }, { name: { $prefix: "つくば" } }] });
+ * ```
+ *
+ * Each column's condition is a value (=, or IS NULL for null) or operators that must all hold:
+ * $eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, $prefix (LIKE 'xxx%') and $not. Null matches an
+ * equality with null alone, as in SQL. Reads only the row groups whose min/max can match, and
+ * for the equalities at the top level, when more than one row group is left, leaves out those
+ * whose bloom filter holds none of the values. Columns are found as readRows finds them. Returns
+ * the columns given (all by default); the filter's columns are read to test the rows either way
+ */
+export const readFilter = async <T = Record<string, unknown>>(
+  parquet: ParquetFile,
+  filter: Filter,
+  columns?: string[],
+): Promise<T[]> => {
+  const tree = parseFilter(filter);
+  const names = [...new Set(columnsOf(tree))];
+  const where = new Map(names.map((name) => [name, placed(parquet, name)]));
+  const stats = new Map(
+    names.flatMap((name) => {
+      const physical = where.get(name)!.physical;
+      return physical === undefined
+        ? []
+        : [[name, groupStats(parquet.metadata, physical)] as const];
+    }),
+  );
+  const leafMay = (leaf: Leaf, group: number) => {
+    const at = where.get(leaf.column)!;
+    // A column added after the file was written holds the same value in every row
+    if (at.physical === undefined) return matchesLeaf(at.fill(), leaf.condition);
+    const s = stats.get(leaf.column)![group];
+    return !s || mayHoldLeaf(leaf.condition, s.min, s.max);
+  };
+  const starts = parquet.metadata.row_groups.reduce<number[]>(
+    (s, g) => [...s, s.at(-1)! + Number(g.num_rows)],
+    [0],
+  );
+  const kept: Group[] = parquet.metadata.row_groups.flatMap((_, i) =>
+    mayHoldNode(tree, i, leafMay)
+      ? [{ index: i, rowStart: starts[i]!, rowEnd: starts[i + 1]! }]
+      : [],
+  );
+  const groups = await equalities(tree).reduce<Promise<Group[]>>(
+    async (prev, { column, values }) => {
+      const left = await prev;
+      const physical = where.get(column)!.physical;
+      return left.length > 1 && physical !== undefined
+        ? bloomFiltered(parquet, physical, values, left)
+        : left;
+    },
+    Promise.resolve(kept),
+  );
+  const wanted = columns && [...new Set([...names, ...columns])];
+  const rows = await Promise.all(
+    merged(groups).map((r) =>
+      readRows<Record<string, unknown>>(parquet, { ...r, ...(wanted ? { columns: wanted } : {}) }),
+    ),
+  );
+  const matched = rows.flat().filter((row) => matchesNode(row, tree));
+  return (
+    columns
+      ? matched.map((row) =>
+          Object.fromEntries(columns.flatMap((c) => (c in row ? [[c, row[c]]] : []))),
+        )
+      : matched
+  ) as T[];
 };

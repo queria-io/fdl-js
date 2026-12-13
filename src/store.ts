@@ -1,7 +1,9 @@
-// Where a dataset is read from. Keys are the layout's paths relative to the root
-// (fdl.json, refs/heads/main, versions/<ID>/version.json, data/...)
+// Where a dataset is read from
 
-/** A read-only view of a dataset's root */
+/**
+ * A read-only view of a dataset's root. Keys are the layout's paths relative
+ * to the root (fdl.json, refs/heads/main, versions/<ID>/version.json, tables/...)
+ */
 export type Store = {
   /** The object as text, or null when it is missing */
   text: (key: string) => Promise<string | null>;

@@ -202,7 +202,7 @@
       ]
     },
     {
-      "name": "keeps the merge base of a request with main",
+      "name": "keeps the merge base of a tag with main",
       "keep": 1,
       "since": null,
       "versions": [
@@ -235,12 +235,12 @@
       "expired": [],
       "refs": {
         "refs/heads/main": "019a0000-0000-7000-8000-000000000004",
-        "refs/requests/1": "019a0000-0000-7000-8000-000000000031"
+        "refs/tags/review": "019a0000-0000-7000-8000-000000000031"
       },
       "take_out": ["019a0000-0000-7000-8000-000000000002", "019a0000-0000-7000-8000-000000000003"]
     },
     {
-      "name": "takes out the head of a request once its ref is deleted",
+      "name": "takes out a version once its tag is deleted",
       "keep": 1,
       "since": null,
       "versions": [

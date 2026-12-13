@@ -127,6 +127,19 @@ await readDiff(store, "main", null); // against nothing: every table is added
 
 Against the first parent, the version's own `diff` in `version.json` is the answer (`recordedDiff` reads it from a record), so a history can show it for each version without reading more, even past retention. It knows renames. Against any other version, the two versions' `tables.json` are compared (`diffVersions`, which takes two `FileList`s). That comparison finds columns by name, so a rename shows as a drop and an add, and a type change is breaking unless every value of the old type fits the new one (`int32` to `int64`, `float32` to `float64`). Comparing with an expired version throws `ExpiredError`, since it has no `tables.json`.
 
+## Profiles
+
+A version may hold a profile of each table and view: its row count, what each column holds (null and distinct counts, the most common values, min, max and quartiles), its first rows and, for a table with a geometry column, the extent and a sample of its shapes. `readProfile` reads one, from a single small file, without the metadata or the data:
+
+```ts
+import { readProfile } from "@queria-io/fdl";
+
+const profile = await readProfile(store, "main", "main.town"); // null when it has none
+profile?.columns?.map((c) => [c.name, c.distinct_count]);
+```
+
+Profiles are optional, so a reader must work without one. A version past retention has lost its profiles and throws `ExpiredError`. The name is split into schema and table at the first `.`, and a name a path cannot hold (an empty, `.` or `..` part, or one with `/`) has no profile.
+
 ## Views and declarations
 
 `viewNames(version)` lists the views in `tables.json`, and `viewOf(version, "main.town_count")` gives a view's `sql` and the `columns` its query returns, with DuckDB's type names.
@@ -189,7 +202,7 @@ await collect(store, { graceMs: 86_400_000 });
 
 ## What it follows
 
-[Reading](https://fdl.queria.io/spec/reading) in the specification: `HEAD` and refs are followed, `version.json` must name its own ID and a known `fdl` major version, a version with `expired.json` is refused, and file paths from `tables.json` are read under `tables/`. A version without `tables.json` cannot be read with this library.
+[Reading](https://fdl.queria.io/spec/reading) in the specification: `HEAD` and refs are followed, `version.json` must name its own ID and a known `fdl` major version, a version with `expired.json` is refused when its tables are read (its `version.json` stays, so `readRecord`, `log` and a recorded `diff` still read it), and file paths from `tables.json` are read under `tables/`. A version without `tables.json` cannot be read with this library.
 
 ## Develop
 

@@ -405,6 +405,125 @@
         "assets/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "2026-11-01T00:00:00Z"
       },
       "deleted": ["assets/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+    },
+    {
+      "name": "does not count a folder without version.json as a version",
+      "files": {
+        "fdl.json": {
+          "fdl": "0.1"
+        },
+        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
+          "fdl": "0.1",
+          "id": "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c",
+          "seq": 1,
+          "parents": [],
+          "created_at": "2026-11-01T00:00:00Z",
+          "author": {
+            "name": "example"
+          },
+          "message": "",
+          "ducklake": {
+            "format": "1.0",
+            "snapshot_id": 1,
+            "snapshots": [1]
+          },
+          "metadata": {
+            "storage": "duckdb-v1.5.0",
+            "bytes": 0,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "tables": {
+            "bytes": 0,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/tables.json": {
+          "tables": {
+            "main.t": {
+              "files": [
+                {
+                  "path": "main/t/ducklake-a.parquet",
+                  "rows": 1,
+                  "bytes": 1
+                }
+              ],
+              "columns": []
+            }
+          }
+        },
+        "versions/019a3c50-0000-7000-8000-000000000002/tables.json": {
+          "tables": {
+            "main.t": {
+              "files": [
+                {
+                  "path": "main/t/ducklake-b.parquet",
+                  "rows": 1,
+                  "bytes": 1
+                }
+              ],
+              "columns": []
+            }
+          }
+        }
+      },
+      "objects": {
+        "tables/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-b.parquet": "2026-11-01T00:00:00Z"
+      },
+      "deleted": ["tables/main/t/ducklake-b.parquet"]
+    },
+    {
+      "name": "deletes data files at any depth under tables/",
+      "files": {
+        "fdl.json": {
+          "fdl": "0.1"
+        },
+        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
+          "fdl": "0.1",
+          "id": "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c",
+          "seq": 1,
+          "parents": [],
+          "created_at": "2026-11-01T00:00:00Z",
+          "author": {
+            "name": "example"
+          },
+          "message": "",
+          "ducklake": {
+            "format": "1.0",
+            "snapshot_id": 1,
+            "snapshots": [1]
+          },
+          "metadata": {
+            "storage": "duckdb-v1.5.0",
+            "bytes": 0,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "tables": {
+            "bytes": 0,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/tables.json": {
+          "tables": {
+            "main.t": {
+              "files": [
+                {
+                  "path": "main/t/year=2025/ducklake-a.parquet",
+                  "rows": 1,
+                  "bytes": 1
+                }
+              ],
+              "columns": []
+            }
+          }
+        }
+      },
+      "objects": {
+        "tables/main/t/year=2025/ducklake-a.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/year=2024/ducklake-b.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/year=2024/notes.txt": "2026-11-01T00:00:00Z"
+      },
+      "deleted": ["tables/main/t/year=2024/ducklake-b.parquet"]
     }
   ]
 }

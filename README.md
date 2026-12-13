@@ -113,6 +113,20 @@ const { head, refs, complete } = await listRefs(store);
 
 `refs.json` may lag behind the refs, so resolve a ref itself (`resolve`, `openRef`) for its current version. Entries whose name or version ID is not in the spec's form are left out. A dataset without `refs.json` lists only its default branch, with `complete` false.
 
+## What changed between versions
+
+`readDiff` gives what changed, as `fdl diff` shows it: tables added and dropped, row counts, column changes, tables whose data files changed, and the tables, views and dependencies whose declarations changed.
+
+```ts
+import { diffVersions, readDiff, recordedDiff } from "@queria-io/fdl";
+
+await readDiff(store); // HEAD against its first parent
+await readDiff(store, "main", "refs/tags/2025-final"); // against any version
+await readDiff(store, "main", null); // against nothing: every table is added
+```
+
+Against the first parent, the version's own `diff` in `version.json` is the answer (`recordedDiff` reads it from a record), so a history can show it for each version without reading more, even past retention. It knows renames. Against any other version, the two versions' `tables.json` are compared (`diffVersions`, which takes two `FileList`s). That comparison finds columns by name, so a rename shows as a drop and an add, and a type change is breaking unless every value of the old type fits the new one (`int32` to `int64`, `float32` to `float64`). Comparing with an expired version throws `ExpiredError`, since it has no `tables.json`.
+
 ## Views and declarations
 
 `viewNames(version)` lists the views in `tables.json`, and `viewOf(version, "main.town_count")` gives a view's `sql` and the `columns` its query returns, with DuckDB's type names.

@@ -51,6 +51,28 @@ const page = await readTable(store, version, "main.town", {
 
 `offset` and `limit` count rows as the table holds them, after deleted rows are left out. The files wholly before `offset` are skipped by the row counts in `tables.json`, so they are never opened, and within a file only the row groups the range reaches are read. It takes `cache` and `onRead` as `openParquet` does.
 
+## Conditions on several columns
+
+`readFilter` takes conditions on several columns in [hyparquet's filter shape](https://github.com/hyparam/hyparquet#filtering):
+
+```ts
+import { readFilter } from "@queria-io/fdl";
+
+await readFilter(parquet, { prefecture: "茨城県", population: { $gte: 10000 } }); // AND
+await readFilter(parquet, { $or: [{ lg_code: { $in: ["082201", "082031"] } }, { name: { $prefix: "つくば" } }] });
+await readFilter(parquet, { note: null }, ["lg_code"]); // IS NULL, returning lg_code only
+```
+
+A column's condition is a value, or operators that must all hold: `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$not` and `$prefix` (`LIKE 'xxx%'`, which hyparquet does not have). Filters combine with `$and`, `$or` and `$nor`. Null matches an equality with null alone (`{ c: null }`, `$in` with null); every other comparison with null is false, as in SQL, so `{ c: { $ne: "x" } }` leaves out the rows where `c` is null. A `Date` compares with dates and timestamps, and `5` matches an `int64` 5n.
+
+Only the row groups whose min/max can match are read, and for the equalities at the top level (alone or under `$and`), the row groups whose bloom filter holds none of the values are left out too. Columns are found by `field_id` as `readRows` finds them, so a renamed column is filtered under its new name and a column added later by its default. The filter's columns are read to test each row, but only the columns you give are returned.
+
+`readTable` takes the same filter, and then counts `offset` and `limit` in matching rows. With a limit, it reads the files one after another and stops once it has enough:
+
+```ts
+await readTable(store, version, "main.town", { filter: { prefecture: "茨城県" }, limit: 20 });
+```
+
 ## Views and declarations
 
 `viewNames(version)` lists the views in `tables.json`, and `viewOf(version, "main.town_count")` gives a view's `sql` and the `columns` its query returns, with DuckDB's type names.

@@ -6,8 +6,7 @@
       "name": "keeps the data files a live version's tables.json lists",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -25,13 +24,11 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           },
           "tables": {
-            "path": "tables.json",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
@@ -62,19 +59,18 @@
         }
       },
       "objects": {
-        "data/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
-        "data/main/t/ducklake-b.parquet": "2026-11-01T00:00:00Z",
-        "data/main/t/ducklake-b-delete.parquet": "2026-11-01T00:00:00Z",
-        "data/main/t/ducklake-c.parquet": "2026-11-01T00:00:00Z"
+        "tables/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-b.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-b-delete.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-c.parquet": "2026-11-01T00:00:00Z"
       },
-      "deleted": ["data/main/t/ducklake-c.parquet"]
+      "deleted": ["tables/main/t/ducklake-c.parquet"]
     },
     {
       "name": "keeps what was placed within the grace period",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -92,13 +88,11 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           },
           "tables": {
-            "path": "tables.json",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
@@ -119,18 +113,17 @@
         }
       },
       "objects": {
-        "data/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
-        "data/main/t/ducklake-b.parquet": "2026-11-11T12:00:00Z",
-        "data/main/t/ducklake-c.parquet": "2026-11-01T00:00:00Z"
+        "tables/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-b.parquet": "2026-11-11T12:00:00Z",
+        "tables/main/t/ducklake-c.parquet": "2026-11-01T00:00:00Z"
       },
-      "deleted": ["data/main/t/ducklake-c.parquet"]
+      "deleted": ["tables/main/t/ducklake-c.parquet"]
     },
     {
       "name": "deletes what only a version past retention reached",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -148,7 +141,6 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -174,13 +166,11 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           },
           "tables": {
-            "path": "tables.json",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
@@ -201,17 +191,16 @@
         }
       },
       "objects": {
-        "data/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
-        "data/main/t/ducklake-b.parquet": "2026-11-01T00:00:00Z"
+        "tables/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-b.parquet": "2026-11-01T00:00:00Z"
       },
-      "deleted": ["data/main/t/ducklake-a.parquet"]
+      "deleted": ["tables/main/t/ducklake-a.parquet"]
     },
     {
       "name": "deletes nothing while a live version has no tables.json",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -229,7 +218,6 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -237,7 +225,7 @@
         }
       },
       "objects": {
-        "data/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
+        "tables/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
         "assets/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "2026-11-01T00:00:00Z"
       },
       "deleted": []
@@ -246,8 +234,7 @@
       "name": "leaves alone the files under objects/",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -265,13 +252,11 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           },
           "tables": {
-            "path": "tables.json",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
@@ -296,8 +281,7 @@
       "name": "leaves alone what is not a shared object",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -315,13 +299,11 @@
             "snapshots": [1]
           },
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           },
           "tables": {
-            "path": "tables.json",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
@@ -336,108 +318,10 @@
         }
       },
       "objects": {
-        "data/main/t/other.parquet": "2026-11-01T00:00:00Z",
-        "data/notes.txt": "2026-11-01T00:00:00Z",
+        "tables/main/t/other.parquet": "2026-11-01T00:00:00Z",
+        "tables/notes.txt": "2026-11-01T00:00:00Z",
         "assets/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA": "2026-11-01T00:00:00Z",
         "assets/abc": "2026-11-01T00:00:00Z"
-      },
-      "deleted": []
-    },
-    {
-      "name": "leaves alone the files of a former data_dir",
-      "files": {
-        "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
-        },
-        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
-          "fdl": "0.1",
-          "id": "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c",
-          "seq": 1,
-          "parents": [],
-          "created_at": "2026-11-01T00:00:00Z",
-          "author": {
-            "name": "example"
-          },
-          "message": "",
-          "ducklake": {
-            "format": "1.0",
-            "snapshot_id": 1,
-            "snapshots": [1]
-          },
-          "metadata": {
-            "path": "metadata.db",
-            "storage": "duckdb-v1.5.0",
-            "bytes": 0,
-            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-          },
-          "tables": {
-            "path": "tables.json",
-            "bytes": 0,
-            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-          }
-        },
-        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/tables.json": {
-          "tables": {
-            "main.t": {
-              "files": [],
-              "columns": []
-            }
-          }
-        }
-      },
-      "objects": {
-        "data/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
-        "ducklake.duckdb.files/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z"
-      },
-      "deleted": ["data/main/t/ducklake-a.parquet"]
-    },
-    {
-      "name": "deletes nothing while data_dir is not a folder under the root",
-      "files": {
-        "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data"
-        },
-        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
-          "fdl": "0.1",
-          "id": "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c",
-          "seq": 1,
-          "parents": [],
-          "created_at": "2026-11-01T00:00:00Z",
-          "author": {
-            "name": "example"
-          },
-          "message": "",
-          "ducklake": {
-            "format": "1.0",
-            "snapshot_id": 1,
-            "snapshots": [1]
-          },
-          "metadata": {
-            "path": "metadata.db",
-            "storage": "duckdb-v1.5.0",
-            "bytes": 0,
-            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-          },
-          "tables": {
-            "path": "tables.json",
-            "bytes": 0,
-            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-          }
-        },
-        "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/tables.json": {
-          "tables": {
-            "main.t": {
-              "files": [],
-              "columns": []
-            }
-          }
-        }
-      },
-      "objects": {
-        "data/main/t/ducklake-a.parquet": "2026-11-01T00:00:00Z",
-        "datamain/t/ducklake-a.parquet": "2026-11-01T00:00:00Z"
       },
       "deleted": []
     },
@@ -445,8 +329,7 @@
       "name": "keeps the assets the asset columns of a live version hold",
       "files": {
         "fdl.json": {
-          "fdl": "0.1",
-          "data_dir": "data/"
+          "fdl": "0.1"
         },
         "versions/019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c/version.json": {
           "fdl": "0.1",
@@ -459,7 +342,6 @@
           },
           "message": "",
           "metadata": {
-            "path": "metadata.db",
             "storage": "duckdb-v1.5.0",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -470,7 +352,6 @@
             "snapshots": [1]
           },
           "tables": {
-            "path": "tables.json",
             "bytes": 0,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }

@@ -20,7 +20,7 @@ const { now, grace_seconds, record, cases } = JSON.parse(
 
 const store = (c: Case): MaintainedStore => {
   const objects = new Map<string, string>([
-    ["fdl.json", JSON.stringify({ fdl: "0.1", data_dir: "data/" })],
+    ["fdl.json", JSON.stringify({ fdl: "0.1" })],
     ...c.versions.map(
       (v) => [`versions/${v.id}/version.json`, JSON.stringify({ ...record, ...v })] as const,
     ),

@@ -10,7 +10,7 @@ import {
 } from "../src/maintain.js";
 import { fileStore } from "../src/node.js";
 import { openParquet, readRows } from "../src/parquet.js";
-import { readVersion, resolve, tableFiles, tableNames } from "../src/repo.js";
+import { DATA_DIR, readVersion, resolve, tableFiles, tableNames } from "../src/repo.js";
 
 const fixture = new URL("./fixture/repo/", import.meta.url).pathname;
 const OLD = new Date("2026-01-01T00:00:00Z");
@@ -53,8 +53,8 @@ const dataKeys = async (store: MaintainedStore, id: string) => {
   const version = await readVersion(store, id);
   return tableNames(version).flatMap((t) =>
     version.files.tables[t]!.files.flatMap((f) => [
-      version.config.data_dir + f.path,
-      ...(f.deletes ? [version.config.data_dir + f.deletes.path] : []),
+      DATA_DIR + f.path,
+      ...(f.deletes ? [DATA_DIR + f.deletes.path] : []),
     ]),
   );
 };
@@ -254,7 +254,7 @@ describe("collect", () => {
     expect(store.objects.has(file)).toBe(true);
   });
 
-  it("deletes only data files under data_dir", async () => {
+  it("deletes only data files under tables/", async () => {
     const store = await memory();
     store.objects.set("tables/README.md", { key: "tables/README.md", uploaded: OLD, body: "" });
     expect(await collect(store, { graceMs: DAY, now: NOW })).not.toContain("tables/README.md");

@@ -2,6 +2,7 @@
 // https://fdl.queria.io/spec/reading. Nothing here runs DuckDB: it returns the statements,
 // and the caller runs them wherever its DuckDB is (WASM, Node, a server)
 import {
+  DATA_DIR,
   ExpiredError,
   FdlError,
   isVersionId,
@@ -74,7 +75,7 @@ const attachment = async (
       version: id,
       metadata: `${url}versions/${id}/metadata.db`,
       ...(typeof sha256 === "string" ? { sha256 } : {}),
-      dataPath: url + config.data_dir,
+      dataPath: url + DATA_DIR,
     },
     deps: version.files.dependencies ?? {},
   };

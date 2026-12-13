@@ -90,7 +90,7 @@ describe("open", () => {
     ]);
   });
 
-  it("gives data file keys under data_dir", async () => {
+  it("gives data file keys under tables/", async () => {
     const files = tableFiles(await open(store), "geo.town")!;
     expect(files).toHaveLength(1);
     expect(files[0]!.key).toMatch(/^tables\/geo\/town\/ducklake-.*\.parquet$/);
@@ -160,12 +160,6 @@ describe("readVersion", () => {
       second,
     );
     expect(() => tableFiles(version, "main.t")).toThrow(/outside/);
-  });
-
-  it("refuses a data_dir outside the dataset", async () => {
-    await expect(open(patched({ "fdl.json": '{"fdl":"0.1","data_dir":"../x/"}' }))).rejects.toThrow(
-      /not a folder under the root/,
-    );
   });
 });
 

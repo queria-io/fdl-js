@@ -6,6 +6,7 @@
 import { openParquet, readRows } from "./parquet.js";
 import {
   type Config,
+  DATA_DIR,
   type FileList,
   FdlError,
   defaultBranch,
@@ -261,7 +262,7 @@ export const expire = async (
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const ASSET = /^assets\/[0-9a-f]{64}$/;
-/** A data or delete file as DuckLake names it, under data_dir */
+/** A data or delete file as DuckLake names it, under tables/ */
 const DATA_FILE = /(^|\/)ducklake-[^/]+\.parquet$/;
 
 /** Reads the values the given columns of a table hold, in every row of the version `id` */
@@ -311,7 +312,7 @@ const reachedBy = async (store: Store, config: Config, id: string, assetValues: 
     () => undefined,
   );
   return {
-    keys: data.map((path) => config.data_dir + path),
+    keys: data.map((path) => DATA_DIR + path),
     /** The assets the version's rows hold, or undefined when they are not known */
     assets,
   };
@@ -350,9 +351,8 @@ export const collect = async (
   { graceMs, now = new Date(), dryRun = false, assetValues = readAssetValues }: CollectOptions,
 ): Promise<string[]> => {
   const config = await readConfig(store);
-  const dataDir = config.data_dir;
   const before = now.getTime() - graceMs;
-  const [data, assets] = await Promise.all([store.list(dataDir), store.list("assets/")]);
+  const [data, assets] = await Promise.all([store.list(DATA_DIR), store.list("assets/")]);
   const kept = new Set<string>();
   let assetsUnknown = false;
   const keep = async (ids: string[]) => {
@@ -367,7 +367,7 @@ export const collect = async (
     placed.filter((p) => p.uploaded.getTime() < before && !kept.has(p.key)).map((p) => p.key);
   const planned = () =>
     [
-      ...old(data).filter((key) => DATA_FILE.test(key.slice(dataDir.length))),
+      ...old(data).filter((key) => DATA_FILE.test(key.slice(DATA_DIR.length))),
       ...(assetsUnknown ? [] : old(assets).filter((key) => ASSET.test(key))),
     ].sort();
   if (dryRun) return planned();

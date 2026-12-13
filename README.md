@@ -100,6 +100,19 @@ const version = await openAsOf(store, new Date("2026-04-01T00:00:00+09:00"));
 
 A parent that is not a version ID is refused with `FdlError`, since the ID becomes part of a path.
 
+## Refs
+
+`listRefs` lists every branch and tag from `refs.json`, for readers that cannot list the store:
+
+```ts
+import { listRefs } from "@queria-io/fdl";
+
+const { head, refs, complete } = await listRefs(store);
+// head: "refs/heads/main", refs: { "refs/heads/main": "019a…", "refs/tags/2025-final": "019a…" }
+```
+
+`refs.json` may lag behind the refs, so resolve a ref itself (`resolve`, `openRef`) for its current version. Entries whose name or version ID is not in the spec's form are left out. A dataset without `refs.json` lists only its default branch, with `complete` false.
+
 ## Views and declarations
 
 `viewNames(version)` lists the views in `tables.json`, and `viewOf(version, "main.town_count")` gives a view's `sql` and the `columns` its query returns, with DuckDB's type names.

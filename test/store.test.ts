@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { openParquet, readWhere } from "../src/parquet.js";
 import { open, tableFiles } from "../src/repo.js";
+import { fileStore } from "../src/node.js";
 import { httpStore, r2Store, type R2Like } from "../src/store.js";
 
 const dir = new URL("./fixture/repo/", import.meta.url).pathname;
@@ -65,5 +66,25 @@ describe("stores", () => {
     // Type check only: R2Bucket must fit R2Like
     const binding = null as unknown as R2Bucket;
     expect(() => r2Store(binding)).not.toThrow();
+  });
+});
+
+describe("keys that leave the store", () => {
+  it("are never fetched over HTTP", async () => {
+    const seen: string[] = [];
+    const f: typeof fetch = async (input) => {
+      seen.push(String(input));
+      return new Response("x");
+    };
+    const s = httpStore("https://example.org/lake/", { fetch: f });
+    for (const key of ["../secret", "a/.\t./.\t./secret", "%2e%2e/secret", "x?sig=1", "x#y"])
+      await expect(s.text(key)).rejects.toThrow(/not a key/);
+    expect(seen).toEqual([]);
+  });
+
+  it("are not read from a folder", async () => {
+    const s = fileStore(dir);
+    await expect(s.text("../package.json")).rejects.toThrow(/not a key/);
+    await expect(s.size("/etc/hostname")).rejects.toThrow(/not a key/);
   });
 });

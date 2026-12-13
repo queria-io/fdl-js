@@ -12,8 +12,20 @@ import { hashParquetValue, readBloomFilter, sbbfContains } from "hyparquet/src/b
 import { type Column, type DataFile, FdlError } from "./repo.js";
 import type { Store } from "./store.js";
 
-/** DuckDB writes zstd by default. fzstd is plain JS, so it runs in Workers and browsers */
-export const compressors: Compressors = { ZSTD: (input) => decompress(input) };
+/** The most bytes one page may hold once decompressed. DuckDB's pages are far smaller */
+const MAX_PAGE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * DuckDB writes zstd by default. fzstd is plain JS, so it runs in Workers and browsers. A page
+ * decompresses into the size its header gives, so a file cannot make it grow without bound
+ */
+export const compressors: Compressors = {
+  ZSTD: (input, outputLength) => {
+    if (!Number.isSafeInteger(outputLength) || outputLength < 0 || outputLength > MAX_PAGE_BYTES)
+      throw new FdlError(`a page says it holds ${outputLength} bytes`);
+    return decompress(input, new Uint8Array(outputLength));
+  },
+};
 
 /** Called after every read, with the bytes read and the milliseconds spent waiting */
 export type OnRead = (bytes: number, ms: number) => void;
@@ -34,7 +46,10 @@ export const asyncBuffer = (
   },
 });
 
-/** Where footers are kept between requests. Keys are data file keys; files never change */
+/**
+ * Where footers are kept between requests; files never change. Keys name the store (its id), the
+ * file's size and its key, so a cache can be shared between datasets when each store has an id
+ */
 export type FooterCache = {
   get: (key: string) => Promise<ArrayBuffer | undefined>;
   put: (key: string, footer: ArrayBuffer) => Promise<void>;
@@ -68,6 +83,16 @@ export const memoryFooterCache = (): FooterCache => {
 };
 
 const MAGIC = 0x31524150; // "PAR1"
+
+/** Whether footer can be the footer of a file of size bytes: it ends in PAR1 and its own length */
+const isFooter = (footer: ArrayBuffer, size: number): boolean => {
+  if (footer.byteLength < 8 || footer.byteLength > size) return false;
+  const view = new DataView(footer);
+  return (
+    view.getUint32(footer.byteLength - 4, true) === MAGIC &&
+    view.getUint32(footer.byteLength - 8, true) + 8 === footer.byteLength
+  );
+};
 
 /** The footer (metadata and the last 8 bytes). One read when tables.json gives footer_bytes */
 const readFooter = async (file: AsyncBuffer, footerBytes?: number): Promise<ArrayBuffer> => {
@@ -316,12 +341,14 @@ export const openParquet = async (
 ): Promise<ParquetFile> => {
   const { cache, onRead } = options;
   const file = asyncBuffer(store, key, bytes, onRead);
+  const cacheKey = `${store.id ?? ""}\n${bytes}\n${key}`;
   const footer = async () => {
-    // The cache only saves reads: when it fails, the footer is read from the file
-    const hit = await cache?.get(key).catch(() => undefined);
-    if (hit) return hit;
+    // The cache only saves reads: when it fails, or holds what cannot be this file's footer, the
+    // footer is read from the file
+    const hit = await cache?.get(cacheKey).catch(() => undefined);
+    if (hit && isFooter(hit, bytes)) return hit;
     const read = await readFooter(file, footerBytes);
-    await cache?.put(key, read).catch(() => {});
+    await cache?.put(cacheKey, read).catch(() => {});
     return read;
   };
   const [metadata, deleted] = await Promise.all([

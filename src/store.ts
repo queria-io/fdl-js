@@ -5,6 +5,12 @@
  * to the root (fdl.json, refs/heads/main, versions/<ID>/version.json, tables/...)
  */
 export type Store = {
+  /**
+   * Names the place the store reads from (an http store's root, say). Caches shared between
+   * stores, such as a FooterCache, file entries under it, so one dataset's files are never taken
+   * for another's
+   */
+  readonly id?: string;
   /** The object as text, or null when it is missing */
   text: (key: string) => Promise<string | null>;
   /** The object's size in bytes, or null when it is missing */
@@ -31,8 +37,12 @@ export type R2Like = {
   head: (key: string) => Promise<{ size: number } | null>;
 };
 
-/** A dataset in an R2 bucket (a Workers binding), under prefix (ending in "/", or "") */
-export const r2Store = (bucket: R2Like, prefix = ""): Store => ({
+/**
+ * A dataset in an R2 bucket (a Workers binding), under prefix (ending in "/", or ""). Give an id
+ * naming the bucket too when stores in several buckets share a cache
+ */
+export const r2Store = (bucket: R2Like, prefix = "", id = `r2:${prefix}`): Store => ({
+  id,
   text: async (key) => {
     const o = await retryOnce(() => bucket.get(prefix + key));
     return o ? o.text() : null;
@@ -60,18 +70,35 @@ export const httpStore = (
   root: string,
   { fetch: f = fetch, headers = {} }: HttpOptions = {},
 ): Store => {
-  const request = (key: string, init: RequestInit = {}) =>
-    retryOnce(async () => {
-      const res = await f(root + key, { ...init, headers: { ...headers, ...init.headers } });
+  const base = new URL(root);
+  // The URL of key, which must stay under root: a key the URL parser would move elsewhere (with
+  // dot segments, a query or a fragment) is refused, so headers are never sent to another place
+  const url = (key: string) => {
+    const target = new URL(root + key);
+    if (
+      target.origin !== base.origin ||
+      !target.pathname.startsWith(base.pathname) ||
+      target.search !== base.search ||
+      target.hash !== ""
+    )
+      throw new Error(`not a key under ${root}: ${JSON.stringify(key)}`);
+    return target.href;
+  };
+  const request = (key: string, init: RequestInit = {}) => {
+    const href = url(key);
+    return retryOnce(async () => {
+      const res = await f(href, { ...init, headers: { ...headers, ...init.headers } });
       if (res.status >= 500) throw new Error(`${res.status} ${root + key}`);
       return res;
     });
+  };
   const ok = (res: Response, key: string) => {
     if (res.status === 404) return false;
     if (!res.ok) throw new Error(`${res.status} ${root + key}`);
     return true;
   };
   return {
+    id: base.href,
     text: async (key) => {
       const res = await request(key, mutable(key) ? { cache: "no-store" } : {});
       return ok(res, key) ? res.text() : null;

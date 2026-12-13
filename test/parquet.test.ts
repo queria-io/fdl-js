@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fileStore } from "../src/node.js";
 import {
+  compressors,
   type Condition,
   memoryFooterCache,
   openParquet,
@@ -38,6 +39,47 @@ describe("openParquet", () => {
     const reads: number[] = [];
     await openParquet(store, await town(), { cache, onRead: (bytes) => reads.push(bytes) });
     expect(reads).toHaveLength(0);
+  });
+
+  it("keeps the footers of two stores apart in one cache", async () => {
+    const cache = memoryFooterCache();
+    const elsewhere = { ...store, id: "elsewhere" };
+    await openParquet(elsewhere, await town(), { cache });
+    const reads: number[] = [];
+    await openParquet(store, await town(), { cache, onRead: (bytes) => reads.push(bytes) });
+    expect(reads).toHaveLength(1);
+  });
+
+  it("reads the file when the cache holds what is not its footer", async () => {
+    const file = await town();
+    const keys: string[] = [];
+    const cache = {
+      get: async (key: string) => (keys.push(key), new ArrayBuffer(16)),
+      put: async () => {},
+    };
+    const parquet = await openParquet(store, file, { cache });
+    expect(parquet.metadata.row_groups).toHaveLength(5);
+    expect(keys[0]).toContain(file.key);
+  });
+});
+
+describe("compressors", () => {
+  // A zstd frame whose header says it holds 1.9 GB
+  const frame = () => {
+    const size = 1_900_000_000;
+    const bytes = [0x28, 0xb5, 0x2f, 0xfd, 0b11100000];
+    for (let i = 0; i < 8; i++) bytes.push(Math.floor(size / 2 ** (8 * i)) % 256);
+    const block = 1 | (1 << 1) | (1 << 3);
+    bytes.push(block & 0xff, (block >> 8) & 0xff, (block >> 16) & 0xff, 0x41);
+    return new Uint8Array(bytes);
+  };
+
+  it("decompresses no more than the size the page gives", () => {
+    expect(compressors.ZSTD!(frame(), 64).length).toBeLessThanOrEqual(64);
+  });
+
+  it("refuses a page that says it holds too much", () => {
+    expect(() => compressors.ZSTD!(frame(), 2 ** 31)).toThrow(FdlError);
   });
 });
 

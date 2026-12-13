@@ -6,12 +6,9 @@ import type { Store } from "../src/store.js";
 const V = (n: number) => `019a2f10-0c4d-7e88-a1b2-${String(n).padStart(12, "0")}`;
 
 // A dataset in memory: main holds the last version, each with the dependencies given
-const dataset = (
-  versions: Record<string, unknown>[],
-  dataDir = "tables/",
-): Record<string, string> =>
+const dataset = (versions: Record<string, unknown>[]): Record<string, string> =>
   Object.fromEntries([
-    ["fdl.json", JSON.stringify({ fdl: "0.1", data_dir: dataDir })],
+    ["fdl.json", JSON.stringify({ fdl: "0.1" })],
     ["HEAD", "ref: refs/heads/main\n"],
     ["refs/heads/main", V(versions.length)],
     ["refs/tags/first", V(1)],
@@ -29,7 +26,7 @@ const opener =
     range: async () => new ArrayBuffer(0),
   });
 
-const census = dataset([{}, {}], "data/");
+const census = dataset([{}, {}]);
 const towns = dataset([{ census: { url: "https://x.org/census", version: V(1) } }]);
 
 describe("planAttach", () => {
@@ -43,7 +40,7 @@ describe("planAttach", () => {
         url: "https://x.org/census/",
         version: V(1),
         metadata: `https://x.org/census/versions/${V(1)}/metadata.db`,
-        dataPath: "https://x.org/census/data/",
+        dataPath: "https://x.org/census/tables/",
       },
       {
         name: "towns",

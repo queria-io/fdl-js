@@ -11,7 +11,10 @@ export class FdlError extends Error {}
 /** The version is past retention or withdrawn: it has no metadata to open */
 export class ExpiredError extends FdlError {}
 
-export type Config = { fdl: string; data_dir: string };
+export type Config = { fdl: string };
+
+/** Where the data files are, under the root */
+export const DATA_DIR = "tables/";
 
 export type VersionRecord = {
   fdl: string;
@@ -124,26 +127,10 @@ const safe = (path: string) =>
   !path.includes("://") &&
   !path.replace(/%2e/gi, ".").split(/[/\\]/).includes("..");
 
-/**
- * Whether a value may be fdl.json's data_dir: a folder under the root, apart from the format's own
- * (versions/, refs/, assets/). It is taken as written, never corrected
- */
-export const isDataDir = (value: unknown): value is string =>
-  typeof value === "string" &&
-  value.endsWith("/") &&
-  !["versions", "refs", "assets"].includes(value.split("/")[0]!) &&
-  value
-    .slice(0, -1)
-    .split("/")
-    .every((segment) => /^[a-z0-9_.-]+$/.test(segment) && !/^\.+$/.test(segment));
-
 export const readConfig = async (store: Store): Promise<Config> => {
   const raw = await json<Partial<Config>>(store, "fdl.json");
   checkMajor(String(raw.fdl), "the dataset");
-  const dataDir: unknown = "data_dir" in raw ? raw.data_dir : "tables/";
-  if (!isDataDir(dataDir))
-    throw new FdlError(`data_dir is not a folder under the root: ${JSON.stringify(dataDir)}`);
-  return { ...raw, fdl: String(raw.fdl), data_dir: dataDir };
+  return { fdl: String(raw.fdl) };
 };
 
 /** The branch a dataset without HEAD reads by default */
@@ -253,7 +240,7 @@ export const tableFiles = (
   if (!entry) return undefined;
   const key = (path: string) => {
     if (!safe(path)) throw new FdlError(`${table} names a file outside the dataset: ${path}`);
-    return version.config.data_dir + path;
+    return DATA_DIR + path;
   };
   return entry.files.map((f) => ({
     key: key(f.path),

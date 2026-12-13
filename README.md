@@ -96,7 +96,7 @@ await collect(store, { graceMs: 86_400_000 });
 
 ## What it follows
 
-[Reading](https://fdl.queria.io/spec/reading) in the specification: `HEAD` and refs are followed, `version.json` must name its own ID and a known `fdl` major version, a version with `expired.json` is refused, and file paths from `tables.json` are read under `data_dir`. A version without `tables.json` cannot be read with this library.
+[Reading](https://fdl.queria.io/spec/reading) in the specification: `HEAD` and refs are followed, `version.json` must name its own ID and a known `fdl` major version, a version with `expired.json` is refused, and file paths from `tables.json` are read under `tables/`. A version without `tables.json` cannot be read with this library.
 
 ## Develop
 

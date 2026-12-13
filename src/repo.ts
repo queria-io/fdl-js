@@ -192,6 +192,33 @@ export const defaultBranch = async (store: Store): Promise<string> => {
   return target;
 };
 
+/** A version's record, and whether it is past retention or withdrawn */
+export type RecordEntry = { record: VersionRecord; expired: boolean };
+
+/**
+ * Reads a version's record (version.json), which stays after the version expires: unlike
+ * readVersion, an expired version is read too, and tables.json is not. A parent that is not a
+ * version ID is refused, since it becomes part of a path
+ */
+export const readRecord = async (store: Store, id: string): Promise<RecordEntry> => {
+  if (!isVersionId(id)) throw new FdlError(`not a version ID: ${id}`);
+  const dir = `versions/${id}/`;
+  const [text, expired] = await Promise.all([
+    store.text(dir + "version.json"),
+    store.text(dir + "expired.json"),
+  ]);
+  if (text === null)
+    throw expired === null
+      ? new NotFoundError(dir + "version.json")
+      : new ExpiredError(`version ${id} is withdrawn and has no version.json`);
+  const record = JSON.parse(text) as VersionRecord;
+  if (record.id !== id) throw new FdlError(`${dir}version.json holds ${record.id}`);
+  checkMajor(String(record.fdl), `version ${id}`);
+  if (!Array.isArray(record.parents) || !record.parents.every(isVersionId))
+    throw new FdlError(`version ${id} has a parent that is not a version ID`);
+  return { record, expired: expired !== null };
+};
+
 /** Reads a version: checks its record and expiry, and reads its tables.json */
 export const readVersion = async (store: Store, id: string, config?: Config): Promise<Version> => {
   // The ID becomes part of a path

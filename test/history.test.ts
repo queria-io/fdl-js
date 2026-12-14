@@ -136,6 +136,43 @@ describe("resolveAsOf", () => {
     await expect(resolveAsOf(repo, "yesterday")).rejects.toThrow(FdlError);
   });
 
+  it("reads a time without an offset as UTC, and a date alone as its start in UTC", async () => {
+    expect(await resolveAsOf(repo, "2026-01-03T00:00:00")).toBe(id(3));
+    expect(await resolveAsOf(repo, "2026-01-02T23:59:59")).toBe(id(2));
+    expect(await resolveAsOf(repo, "2026-01-03 00:00")).toBe(id(3));
+    expect(await resolveAsOf(repo, "2026-01-03")).toBe(id(3));
+    expect(await resolveAsOf(repo, "2026-01-03T09:00:00+09:00")).toBe(id(3));
+    expect(await resolveAsOf(repo, "2026-01-03T08:59:59+09:00")).toBe(id(2));
+  });
+
+  it("stops at a version whose created_at is not a time", async () => {
+    const broken = inMemory({
+      "fdl.json": '{"fdl":"0.1"}',
+      HEAD: "ref: refs/heads/main\n",
+      "refs/heads/main": `${id(2)}\n`,
+      ...Object.fromEntries(
+        [
+          [1, [], "2026-01-01T00:00:00Z"],
+          [2, [1], "not a time"],
+        ].map(([n, parents, created_at]) => [
+          `versions/${id(n as number)}/version.json`,
+          JSON.stringify({
+            fdl: "0.1",
+            id: id(n as number),
+            seq: n,
+            parents: (parents as number[]).map(id),
+            created_at,
+            author: { name: "example" },
+            message: `v${n}`,
+          }),
+        ]),
+      ),
+    });
+    await expect(resolveAsOf(broken, "2026-02-01T00:00:00Z")).rejects.toThrow(
+      /has no valid created_at/,
+    );
+  });
+
   it("opens the version, refusing an expired one", async () => {
     await expect(openAsOf(repo, "2026-01-01T12:00:00Z")).rejects.toThrow(ExpiredError);
     await expect(openAsOf(repo, "2025-01-01T00:00:00Z")).rejects.toThrow(FdlError);

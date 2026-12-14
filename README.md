@@ -91,7 +91,7 @@ await isAncestor(store, id, "main", { firstParent: true }); // on the branch's o
 await mergeBases(store, "main", "feature"); // the version IDs where they parted
 ```
 
-`resolveAsOf` gives the version a branch held at a time: the newest one on its first-parent line whose `created_at` is not after the time, or null when the branch had none yet. A version merged in from another branch is not one the branch held, even when it was made earlier. `openAsOf` opens it, throwing `ExpiredError` when it is past retention:
+`resolveAsOf` gives the version a branch held at a time, as [the specification](https://fdl.queria.io/spec/reading#a-version-as-of-a-time) defines it: the newest one on its first-parent line whose `created_at` is not after the time, or null when the branch had none yet. A time without an offset is UTC, and a date alone is the start of that day in UTC. A version whose `created_at` is not a time throws `FdlError`. A version merged in from another branch is not one the branch held, even when it was made earlier. `openAsOf` opens it, throwing `ExpiredError` when it is past retention:
 
 ```ts
 await resolveAsOf(store, "2026-04-01T00:00:00+09:00", "main");

@@ -1,13 +1,6 @@
 // The history of versions, following https://fdl.queria.io/spec/versions: `parents` lists a
 // version's parents, the first one being the branch it was made on
-import {
-  FdlError,
-  type RecordEntry,
-  type Version,
-  readRecord,
-  readVersion,
-  resolve,
-} from "./repo.js";
+import { FdlError, type RecordEntry, readRecord, resolve } from "./repo.js";
 import type { Store } from "./store.js";
 
 type Read = (id: string) => Promise<RecordEntry>;
@@ -116,41 +109,4 @@ export const mergeBases = async (store: Store, a: string, b: string): Promise<st
   const common = [...mine.keys()].filter((id) => other.has(id));
   const behind = new Set(common.flatMap((id) => mine.get(id)!.record.parents));
   return common.filter((id) => !behind.has(id)).sort();
-};
-
-const timeOf = (time: Date | string): number => {
-  const ms = time instanceof Date ? time.getTime() : Date.parse(time);
-  if (Number.isNaN(ms)) throw new FdlError(`not a time: ${String(time)}`);
-  return ms;
-};
-
-/**
- * The version rev's branch held at `time`: the newest version by first parent whose `created_at`
- * is not after it, or null when the branch had none yet. The versions after `time` are read one by
- * one, so a time far back reads much of the history
- */
-export const resolveAsOf = async (
-  store: Store,
-  time: Date | string,
-  rev = "HEAD",
-): Promise<string | null> => {
-  const at = timeOf(time);
-  let id: string | undefined = await resolve(store, rev);
-  while (id !== undefined) {
-    const { record } = await readRecord(store, id);
-    if (Date.parse(record.created_at) <= at) return id;
-    id = record.parents[0];
-  }
-  return null;
-};
-
-/** Opens the version rev's branch held at `time` (resolveAsOf). An expired one throws ExpiredError */
-export const openAsOf = async (
-  store: Store,
-  time: Date | string,
-  rev = "HEAD",
-): Promise<Version> => {
-  const id = await resolveAsOf(store, time, rev);
-  if (id === null) throw new FdlError(`${rev} had no version at ${String(time)}`);
-  return readVersion(store, id);
 };

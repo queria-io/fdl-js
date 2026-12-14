@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fileStore } from "../src/node.js";
-import {
-  ExpiredError,
-  FdlError,
-  isAncestor,
-  log,
-  mergeBases,
-  openAsOf,
-  readRecord,
-  resolveAsOf,
-} from "../src/index.js";
+import { ExpiredError, FdlError, isAncestor, log, mergeBases, readRecord } from "../src/index.js";
 import type { Store } from "../src/store.js";
 
 const inMemory = (objects: Record<string, string>): Store => ({
@@ -122,25 +113,5 @@ describe("mergeBases", () => {
   it("is the older one when one is behind the other", async () => {
     expect(await mergeBases(repo, id(1), id(3))).toEqual([id(1)]);
     expect(await mergeBases(repo, "main", "feature")).toEqual([id(5)]);
-  });
-});
-
-describe("resolveAsOf", () => {
-  it("finds the version the branch held at a time", async () => {
-    expect(await resolveAsOf(repo, "2026-01-03T12:00:00Z")).toBe(id(3));
-    expect(await resolveAsOf(repo, new Date("2026-01-06T00:00:00Z"))).toBe(id(6));
-    expect(await resolveAsOf(repo, "2026-01-05T00:00:00Z", "feature")).toBe(id(5));
-    // main held 3 until 6 was made, though 4 and 5 were made before
-    expect(await resolveAsOf(repo, "2026-01-05T00:00:00Z")).toBe(id(3));
-    expect(await resolveAsOf(repo, "2025-12-31T00:00:00Z")).toBeNull();
-    await expect(resolveAsOf(repo, "yesterday")).rejects.toThrow(FdlError);
-  });
-
-  it("opens the version, refusing an expired one", async () => {
-    await expect(openAsOf(repo, "2026-01-01T12:00:00Z")).rejects.toThrow(ExpiredError);
-    await expect(openAsOf(repo, "2025-01-01T00:00:00Z")).rejects.toThrow(FdlError);
-    const store = fileStore(new URL("./fixture/repo/", import.meta.url).pathname);
-    const version = await openAsOf(store, "2026-11-23T04:33:26Z");
-    expect(version.record.seq).toBe(1);
   });
 });

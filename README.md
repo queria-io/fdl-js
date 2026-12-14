@@ -78,7 +78,7 @@ await readTable(store, version, "main.town", { filter: { prefecture: "茨城県"
 `log` lists the versions of a branch by first parent, newest first, as `fdl log` does. Expired versions are listed too, since their `version.json` stays, and marked `expired`:
 
 ```ts
-import { isAncestor, log, mergeBases, openAsOf, readRecord, resolveAsOf } from "@queria-io/fdl";
+import { isAncestor, log, mergeBases, readRecord } from "@queria-io/fdl";
 
 const page = await log(store, "main", { limit: 50 });
 for (const { record, expired } of page) console.log(record.seq, record.id, record.created_at, expired);
@@ -89,13 +89,6 @@ await readRecord(store, id); // one version's record, expired or not, without ta
 await isAncestor(store, id, "main"); // through every parent
 await isAncestor(store, id, "main", { firstParent: true }); // on the branch's own line
 await mergeBases(store, "main", "feature"); // the version IDs where they parted
-```
-
-`resolveAsOf` gives the version a branch held at a time: the newest one on its first-parent line whose `created_at` is not after the time, or null when the branch had none yet. A version merged in from another branch is not one the branch held, even when it was made earlier. `openAsOf` opens it, throwing `ExpiredError` when it is past retention:
-
-```ts
-await resolveAsOf(store, "2026-04-01T00:00:00+09:00", "main");
-const version = await openAsOf(store, new Date("2026-04-01T00:00:00+09:00"));
 ```
 
 A parent that is not a version ID is refused with `FdlError`, since the ID becomes part of a path.

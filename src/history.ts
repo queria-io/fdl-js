@@ -1,13 +1,6 @@
 // The history of versions, following https://fdl.queria.io/spec/versions: `parents` lists a
 // version's parents, the first one being the branch it was made on
-import {
-  FdlError,
-  type RecordEntry,
-  type Version,
-  readRecord,
-  readVersion,
-  resolve,
-} from "./repo.js";
+import { FdlError, type RecordEntry, readRecord, resolve } from "./repo.js";
 import type { Store } from "./store.js";
 
 type Read = (id: string) => Promise<RecordEntry>;
@@ -116,54 +109,4 @@ export const mergeBases = async (store: Store, a: string, b: string): Promise<st
   const common = [...mine.keys()].filter((id) => other.has(id));
   const behind = new Set(common.flatMap((id) => mine.get(id)!.record.parents));
   return common.filter((id) => !behind.has(id)).sort();
-};
-
-/** A date and time with no offset, which FDL reads as UTC (Date.parse would read it as local time) */
-const NO_OFFSET = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
-
-/** An ISO time in ms, or NaN. A time without an offset is UTC, and a date alone is its start in UTC */
-const parseTime = (text: string): number => {
-  const local = NO_OFFSET.exec(text);
-  return Date.parse(local ? `${local[1]}T${local[2]}Z` : text);
-};
-
-const timeOf = (time: Date | string): number => {
-  const ms = time instanceof Date ? time.getTime() : parseTime(time);
-  if (Number.isNaN(ms)) throw new FdlError(`not a time: ${String(time)}`);
-  return ms;
-};
-
-/**
- * The version rev's branch held at `time`: the newest version by first parent whose `created_at`
- * is not after it, or null when the branch had none yet, as
- * https://fdl.queria.io/spec/reading#a-version-as-of-a-time defines it. A time without an offset
- * is UTC. A version whose `created_at` is not a time throws rather than being passed over. The
- * versions after `time` are read one by one, so a time far back reads much of the history
- */
-export const resolveAsOf = async (
-  store: Store,
-  time: Date | string,
-  rev = "HEAD",
-): Promise<string | null> => {
-  const at = timeOf(time);
-  let id: string | undefined = await resolve(store, rev);
-  while (id !== undefined) {
-    const { record } = await readRecord(store, id);
-    const made = parseTime(record.created_at);
-    if (Number.isNaN(made)) throw new FdlError(`version ${id} has no valid created_at`);
-    if (made <= at) return id;
-    id = record.parents[0];
-  }
-  return null;
-};
-
-/** Opens the version rev's branch held at `time` (resolveAsOf). An expired one throws ExpiredError */
-export const openAsOf = async (
-  store: Store,
-  time: Date | string,
-  rev = "HEAD",
-): Promise<Version> => {
-  const id = await resolveAsOf(store, time, rev);
-  if (id === null) throw new FdlError(`${rev} had no version at ${String(time)}`);
-  return readVersion(store, id);
 };

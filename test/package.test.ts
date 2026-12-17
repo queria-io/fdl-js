@@ -306,6 +306,11 @@ test("rejects nested columns even for any", async () => {
   await expect(openPackage(url, options)).rejects.toMatchObject({ code: "unsupported" });
 });
 
+test("defaults omitted field types to any", async () => {
+  withFields(fields.map(({ name }) => ({ name })));
+  await expect(openPackage(url, options)).resolves.toHaveProperty("parquet");
+});
+
 test("allows any on flat fields", async () => {
   withFields(fields.map(({ name }) => ({ name, type: "any" })));
   await expect(openPackage(url, options)).resolves.toHaveProperty("parquet");

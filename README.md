@@ -73,7 +73,7 @@ An embedded Table Schema must list all top-level Parquet columns in `fields` by 
 | `boolean` | Boolean |
 | `date` | DATE |
 | `datetime` | TIMESTAMP |
-| `any` | Any flat column |
+| `any` (default when omitted) | Any flat column |
 
 The reader preserves `constraints`, `title` and `description` in `descriptor` without validating them. Parquet determines nulls. The reader ignores `missingValues`, so empty strings stay empty.
 

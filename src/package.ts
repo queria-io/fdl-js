@@ -184,7 +184,7 @@ function checkSchema(schema: ObjectValue, columns: SchemaElement[]) {
     if (field.name !== column.name) invalid("Table Schema column name or order mismatch");
     if (column.repetition_type === "REPEATED" || column.num_children)
       unsupported("nested Table Schema");
-    const type = label(field.type, "field.type");
+    const type = field.type === undefined ? "any" : label(field.type, "field.type");
     if (type === "any") continue;
     if (!["string", "integer", "number", "boolean", "date", "datetime"].includes(type))
       unsupported("field type: " + type);

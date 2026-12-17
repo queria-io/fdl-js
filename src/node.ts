@@ -1,6 +1,7 @@
 // A dataset in a local folder, for Node and other runtimes with node:fs
-import { open, readFile, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { open, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { loadPackage, PackageError, type PackageOptions } from "./package.js";
 import { NotFoundError, type Store } from "./store.js";
 
 const missing = (e: unknown) => (e as { code?: string }).code === "ENOENT";
@@ -39,3 +40,25 @@ export const fileStore = (dir: string): Store => {
     },
   };
 };
+
+/** Open a single-table FDL Package 0.1 in a local directory. */
+export async function openLocalPackage(path: string, options: PackageOptions) {
+  if (basename(path) !== "datapackage.json")
+    throw new PackageError("invalid", "Expected datapackage.json");
+  const root = await realpath(dirname(path));
+  return loadPackage(
+    async (key) => {
+      const target = await realpath(resolve(root, key)).catch((e) => {
+        if (missing(e)) throw new NotFoundError(key);
+        throw e;
+      });
+      const inside = relative(root, target);
+      if (inside === ".." || inside.startsWith(".." + sep) || isAbsolute(inside))
+        throw new PackageError("access", "Path outside package root");
+      const data = await readFile(target);
+      return new Uint8Array(data).buffer;
+    },
+    options,
+    true,
+  );
+}

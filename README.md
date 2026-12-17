@@ -61,9 +61,23 @@ console.log(remote.name, remote.version, remote.resourceHash);
 
 Supply the publisher identity yourself. Pass either a trusted `descriptorHash` (`sha256:` and 64 lowercase hex digits) or explicit first-use trust. The reader hashes the original descriptor bytes and returns the parsed `descriptor` with its metadata. It reads the entire Parquet file into memory, checks its required SHA-256 hash and optional byte count before parsing, and serves subsequent reads from those bytes. Use this for files that fit in memory. Web Crypto is required.
 
-The descriptor needs a name, a version (optional for local authoring) and exactly one resource with `type: "table"`, `format: "parquet"` and a name like `addresses.postal_codes`. Use a relative resource path with ASCII letters, digits, dots, underscores and hyphens in each directory or file name. Redirects, URL credentials, query strings, fragments and paths outside the package are refused. Keep the local directory stable during reads.
+The descriptor needs a name, a version (optional only for local authoring with `trustInitial: true`) and exactly one resource with `type: "table"`, `format: "parquet"` and a name like `addresses.postal_codes`. Use a relative resource path with ASCII letters, digits, dots, underscores and hyphens in each directory or file name. Redirects, URL credentials, query strings, fragments and paths outside the package are refused. Keep the local directory stable during reads.
 
-This subset rejects dependencies, views, indexes, extra resources and embedded Table Schema declarations. It returns a qualified relation name for the caller and does not register SQL tables or manage lock files.
+An embedded Table Schema must list all top-level Parquet columns in `fields` by exact name and order. Omit `fieldsMatch` or set it to `"exact"`. A name, order, count or type mismatch raises `invalid`. Nested columns, other match modes and other field types raise `unsupported`.
+
+| Field type | Parquet type |
+| --- | --- |
+| `string` | UTF-8 string |
+| `integer` | Integer, preserving its width |
+| `number` | Floating point or decimal |
+| `boolean` | Boolean |
+| `date` | DATE |
+| `datetime` | TIMESTAMP |
+| `any` | Any flat column |
+
+The reader preserves `constraints`, `title` and `description` in `descriptor` without validating them. Parquet determines nulls. The reader ignores `missingValues`, so empty strings stay empty.
+
+This subset rejects dependencies, views, indexes and extra resources. It returns a qualified relation name for the caller and does not register SQL tables or manage lock files.
 
 ## Reading a whole table
 

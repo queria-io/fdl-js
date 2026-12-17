@@ -41,21 +41,25 @@ export const fileStore = (dir: string): Store => {
   };
 };
 
+function packageReadError(error: unknown, key: string): never {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (missing(error) || code === "ENOTDIR") throw new NotFoundError(key);
+  if (code === "EACCES" || code === "EPERM") throw new PackageError("access", "Cannot read " + key);
+  throw error;
+}
+
 /** Open a single-table FDL Package 0.1 in a local directory. */
 export async function openLocalPackage(path: string, options: PackageOptions) {
   if (basename(path) !== "datapackage.json")
     throw new PackageError("invalid", "Expected datapackage.json");
-  const root = await realpath(dirname(path));
+  const root = await realpath(dirname(path)).catch((e) => packageReadError(e, "datapackage.json"));
   return loadPackage(
     async (key) => {
-      const target = await realpath(resolve(root, key)).catch((e) => {
-        if (missing(e)) throw new NotFoundError(key);
-        throw e;
-      });
+      const target = await realpath(resolve(root, key)).catch((e) => packageReadError(e, key));
       const inside = relative(root, target);
       if (inside === ".." || inside.startsWith(".." + sep) || isAbsolute(inside))
         throw new PackageError("access", "Path outside package root");
-      const data = await readFile(target);
+      const data = await readFile(target).catch((e) => packageReadError(e, key));
       return new Uint8Array(data).buffer;
     },
     options,

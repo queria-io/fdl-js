@@ -34,6 +34,51 @@ await readWhere(parquet, "address", { prefix: "東京都千代田区" }); // LIK
 
 Strings compare in code point order, as Parquet's statistics do, and null matches nothing. For a value or `in`, when min/max leaves more than one row group, `readWhere` also reads the columns' bloom filters (in one request when they are next to each other, as DuckDB writes them) and leaves out the row groups whose filter holds none of the values. DuckDB writes bloom filters only for dictionary-encoded columns, so they help on columns with repeated values that sit in a few row groups, and on values a file does not hold at all.
 
+## Opening a single-table FDL Package 0.1
+
+Use `openPackage` for an HTTPS descriptor or `openLocalPackage` for a local file in Node. The storage reader `open` never discovers packages automatically.
+
+```ts
+import { openPackage, readRows } from "@queria-io/fdl";
+import { openLocalPackage } from "@queria-io/fdl/node";
+
+const source = { publisher: "example.org/post", alias: "zipcode" };
+// Only trust the first descriptor if you already trust its source.
+const local = await openLocalPackage("./zipcode/datapackage.json", {
+  ...source,
+  trustInitial: true,
+});
+console.log(local.relation); // zipcode.addresses.postal_codes
+console.log(await readRows(local.parquet, { rowEnd: 10 }));
+
+// Check an identical copy of that release against the known descriptor hash.
+const remote = await openPackage("https://example.org/zipcode/1.0.0/datapackage.json", {
+  ...source,
+  descriptorHash: local.descriptorHash,
+});
+console.log(remote.name, remote.version, remote.resourceHash);
+```
+
+Supply the publisher identity yourself. Pass either a trusted `descriptorHash` (`sha256:` and 64 lowercase hex digits) or explicit first-use trust. The reader hashes the original descriptor bytes and returns the parsed `descriptor` with its metadata. It reads the entire Parquet file into memory, checks its required SHA-256 hash and optional byte count before parsing, and serves subsequent reads from those bytes. Use this for files that fit in memory. Web Crypto is required.
+
+The descriptor needs a name, a version (optional only for local authoring with `trustInitial: true`) and exactly one resource with `type: "table"`, `format: "parquet"` and a name like `addresses.postal_codes`. Use a relative resource path with ASCII letters, digits, dots, underscores and hyphens in each directory or file name. Redirects, URL credentials, query strings, fragments and paths outside the package are refused. Keep the local directory stable during reads.
+
+An embedded Table Schema must list all top-level Parquet columns in `fields` by exact name and order. Omit `fieldsMatch` or set it to `"exact"`. A name, order, count or type mismatch raises `invalid`. Nested columns, other match modes and other field types raise `unsupported`.
+
+| Field type | Parquet type |
+| --- | --- |
+| `string` | UTF-8 string |
+| `integer` | Integer, preserving its width |
+| `number` | Floating point or decimal |
+| `boolean` | Boolean |
+| `date` | DATE |
+| `datetime` | TIMESTAMP |
+| `any` (default when omitted) | Any flat column |
+
+The reader preserves `constraints`, `title` and `description` in `descriptor` without validating them. Parquet determines nulls. The reader ignores `missingValues`, so empty strings stay empty.
+
+This subset rejects dependencies, views, indexes and extra resources. It returns a qualified relation name for the caller and does not register SQL tables or manage lock files.
+
 ## Reading a whole table
 
 `readTable` reads a table across all its data files, in the order `tables.json` lists them, without deleted rows, as `readRows` reads each file:

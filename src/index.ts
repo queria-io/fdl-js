@@ -7,3 +7,4 @@ export * from "./refs.js";
 export * from "./diff.js";
 export * from "./profile.js";
 export * from "./maintain.js";
+export { openPackage, PackageError, type PackageOptions } from "./package.js";

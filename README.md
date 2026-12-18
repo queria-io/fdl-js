@@ -51,6 +51,32 @@ const page = await readTable(store, version, "main.town", {
 
 `offset` and `limit` count rows as the table holds them, after deleted rows are left out. The files wholly before `offset` are skipped by the row counts in `tables.json`, so they are never opened, and within a file only the row groups the range reaches are read. It takes `cache` and `onRead` as `openParquet` does.
 
+## Sharing small tables
+
+Use one database handle when several components read the same small tables. Opening it resolves the ref once. Each table loads on first use. Concurrent requests for a table share the same read, and the next call retries if it fails.
+
+```ts
+import { httpStore, openDatabase } from "@queria-io/fdl";
+
+const db = await openDatabase(httpStore("https://data.example.org/catalog/"));
+const rows = await db.table("main.articles");
+const tables = await db.tables(["main.articles", "main.tags"]);
+console.log(db.version.record.id, tables["main.articles"] === rows); // ..., true
+```
+
+Treat the shared arrays and rows as read-only. The handle holds whole tables in memory for its lifetime. Open a new handle to refresh the version. For large tables, use `readTable` with columns and filters.
+
+For a small immutable snapshot, a build can supply its version ID and every required file key, including any delete files. Download those files in parallel before opening the snapshot:
+
+```ts
+import { openDatabase, preloadStore } from "@queria-io/fdl";
+
+const store = await preloadStore("https://data.example.org/snapshot/", keys);
+const db = await openDatabase(store, versionId);
+```
+
+Use a trusted, complete file list relative to the root. The store requests each distinct file once and rejects failed downloads and redirects. Only the listed files exist in memory. An omitted expiry marker is indistinguishable from an absent one, and changes on the server are invisible. For live repositories use `httpStore` and reopen to check for withdrawals.
+
 ## Conditions on several columns
 
 `readFilter` takes conditions on several columns in [hyparquet's filter shape](https://github.com/hyparam/hyparquet#filtering):

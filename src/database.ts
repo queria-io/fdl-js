@@ -12,7 +12,11 @@ export type Database = {
   tables: (names: readonly string[]) => Promise<Record<string, Rows>>;
 };
 
-/** Pin a version and share whole-table reads for the lifetime of this handle. */
+/**
+ * Resolve a version ID or ref once (default HEAD). Each handle shares pending
+ * and successful reads across table() and tables(). Failed reads can be retried.
+ * In Workers, open a separate handle inside each request handler.
+ */
 export const openDatabase = async (store: Store, ref = "HEAD"): Promise<Database> => {
   const version = await open(store, ref);
   const reads = new Map<string, Promise<Rows>>();

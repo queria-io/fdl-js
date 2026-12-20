@@ -25,6 +25,28 @@ describe("openDatabase", () => {
     await expect(db.tables(["main.absent"])).rejects.toThrow(/no table/);
   });
 
+  it("keeps the same table separate across versions with different deletes", async () => {
+    const current = await openDatabase(fixture);
+    const previous = await openDatabase(fixture, "01a206ae-208d-782f-8b57-8d08036df1da");
+    const [before, after] = await Promise.all([
+      previous.table("main.gone"),
+      current.table("main.gone"),
+    ]);
+    expect(before).toHaveLength(10);
+    expect(after).toHaveLength(7);
+    expect(await previous.table("main.gone")).toBe(before);
+  });
+
+  it("keeps pending I/O local to each request handle for the same version", async () => {
+    const first = await openDatabase(fixture);
+    const second = await openDatabase(fixture, first.version.record.id);
+    const listing = first.table("main.gone");
+    const search = second.table("main.gone");
+    expect(search).not.toBe(listing);
+    expect(await search).not.toBe(await listing);
+    expect(await search).toEqual(await listing);
+  });
+
   it("evicts a failed read so the next call retries", async () => {
     let offline = true;
     const db = await openDatabase({
@@ -34,7 +56,12 @@ describe("openDatabase", () => {
         return fixture.range(...args);
       },
     });
-    await expect(db.table("main.gone")).rejects.toThrow(/offline/);
+    const empty = await db.table("main.empty");
+    await Promise.all([
+      expect(db.tables(["main.empty", "main.gone"])).rejects.toThrow(/offline/),
+      expect(db.table("main.gone")).rejects.toThrow(/offline/),
+    ]);
+    expect(await db.table("main.empty")).toBe(empty);
     offline = false;
     expect(await db.table("main.gone")).toHaveLength(7);
   });

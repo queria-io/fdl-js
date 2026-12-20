@@ -58,11 +58,16 @@ Use one database handle when several components read the same small tables. Open
 ```ts
 import { httpStore, openDatabase } from "@queria-io/fdl";
 
-const db = await openDatabase(httpStore("https://data.example.org/catalog/"));
+const store = httpStore("https://data.example.org/catalog/");
+const db = await openDatabase(store, "HEAD");
 const rows = await db.table("main.articles");
 const tables = await db.tables(["main.articles", "main.tags"]);
 console.log(db.version.record.id, tables["main.articles"] === rows); // ..., true
 ```
+
+The second argument accepts a version ID or a ref and defaults to `HEAD`. Both methods use the same resolved version even if the ref moves. If one table fails, `tables()` rejects. Successful reads remain available on the handle.
+
+In Cloudflare Workers, call `openDatabase` inside each request handler. Pass the handle to components serving that request. A module-level handle could share unfinished I/O across requests. Each call to `openDatabase` creates an independent handle, even for the same version ID.
 
 Treat the shared arrays and rows as read-only. The handle holds whole tables in memory for its lifetime. Open a new handle to refresh the version. For large tables, use `readTable` with columns and filters.
 

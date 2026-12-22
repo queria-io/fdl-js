@@ -179,6 +179,14 @@ Each retries a failed request once. A store is three functions (`text`, `size`, 
   ctx.waitUntil(main.refresh().catch(console.error));
   ```
 
+- `follow(store, load, rev)` keeps what a reader derives from each version of a ref (open tables, file lists, loaded rows). Each call answers with the version it holds and passes a re-read of the ref to `waitUntil`; `load` runs once per version, and a failed load is tried again on the next call. `rev` is `refs/heads/main` by default; a version ID pins the data:
+
+  ```ts
+  const towns = follow(store, (version) => readTable(store, version, "main.town"));
+  // in fetch
+  const { version, value } = await towns((p) => ctx.waitUntil(p));
+  ```
+
 - Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet`. With `footer_bytes` in `tables.json`, an uncached footer is one read. Entries are filed under the store's `id` (`httpStore`, `r2Store` and `fileStore` set one), so one cache can serve several datasets; give a store of your own an `id` before it shares a cache
 
 ## Retention

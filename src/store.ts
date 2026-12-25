@@ -61,9 +61,13 @@ export type HttpOptions = {
   headers?: Record<string, string>;
 };
 
-/** Whether the object at key never changes, so that a cache can keep it. Only the version list does */
+/**
+ * Whether a cache can keep the object at key for good, as it can data files. The version list changes
+ * with each version. What describes one version (its manifest and Iceberg metadata) is replaced or
+ * deleted when the version is withdrawn, so a cache keeps it for a minute at most
+ */
 export const isImmutable = (key: string): boolean =>
-  key !== "datapackage.json" && key !== "rest/v1/config";
+  key !== "datapackage.json" && !/^(commits|catalog|rest)\//.test(key);
 
 /** A dataset served over HTTP at root (ending in "/") */
 export const httpStore = (
@@ -100,7 +104,8 @@ export const httpStore = (
   return {
     id: base.href,
     text: async (key) => {
-      const res = await request(key, isImmutable(key) ? {} : { cache: "no-store" });
+      // The version list says which versions are withdrawn, so a cached manifest is safe to read
+      const res = await request(key, key === "datapackage.json" ? { cache: "no-store" } : {});
       return ok(res, key) ? res.text() : null;
     },
     size: async (key) => {

@@ -1,4 +1,4 @@
-import { isPinned, open, readListed, resolve, type Version } from "./repo.js";
+import { currentCommit, ExpiredError, open, type Version } from "./repo.js";
 import type { Store } from "./store.js";
 
 /** What follow returns: the version it holds and what `load` made from it */
@@ -15,7 +15,10 @@ const REFRESH_MS = 60_000;
  * it holds. At most once a minute it also reads the version list again and passes that read to
  * `waitUntil`. A new version is loaded there and replaces the held one only when `load` has finished,
  * so when the read or `load` fails, the held version stays and the promise given to `waitUntil`
- * rejects. A version number or a commit ID is read once and never again.
+ * rejects. A version number or a commit ID is loaded once.
+ *
+ * When that read finds that the held version was withdrawn or expired and no other takes its place,
+ * the held version is let go, and the next call throws ExpiredError with the reason.
  *
  * Only finished loads are kept and shared. On Workers, a Promise started by one request never settles
  * in another once the first request ends, so calls that come before the first load finishes each load
@@ -35,8 +38,13 @@ export const follow = <T>(
     return loaded;
   };
   const refresh = async () => {
-    const listed = await resolve(store, rev);
-    if (listed["fdl:commit"] !== held?.version.commit) await keep(await readListed(store, listed));
+    try {
+      const commit = await currentCommit(store, rev);
+      if (commit !== held?.version.commit) await keep(await open(store, commit));
+    } catch (error) {
+      if (error instanceof ExpiredError) held = undefined;
+      throw error;
+    }
   };
   return async (waitUntil) => {
     if (!held) {
@@ -45,7 +53,7 @@ export const follow = <T>(
       return first;
     }
     const answer = held;
-    if (waitUntil && !isPinned(rev) && Date.now() - checked >= REFRESH_MS) {
+    if (waitUntil && Date.now() - checked >= REFRESH_MS) {
       checked = Date.now();
       waitUntil(refresh());
     }

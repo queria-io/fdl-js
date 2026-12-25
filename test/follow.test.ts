@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { follow } from "../src/follow.js";
 import { fileStore } from "../src/node.js";
-import type { Version } from "../src/repo.js";
+import { ExpiredError, type Version } from "../src/repo.js";
 import type { Store } from "../src/store.js";
 
 const store = fileStore(new URL("./fixture/repo/", import.meta.url).pathname);
@@ -11,17 +11,30 @@ const list = JSON.parse((await store.text("datapackage.json"))!);
 const publishing = () => {
   const reads: string[] = [];
   let count = 1;
+  let reason: string | undefined;
+  let unlisted = false;
   const s: Store = {
     ...store,
     text: async (key) => {
       reads.push(key);
-      if (key !== "datapackage.json") return store.text(key);
-      return count === 0
-        ? null
-        : JSON.stringify({ ...list, resources: list.resources.slice(0, count) });
+      if (key !== "datapackage.json")
+        return reason ? JSON.stringify({ "fdl:withdrawn": reason }) : store.text(key);
+      if (count === 0) return null;
+      const resources = list.resources
+        .slice(unlisted ? 1 : 0, count)
+        .map((v: object) => (reason ? { ...v, "fdl:withdrawn": reason } : v));
+      return JSON.stringify({ ...list, resources });
     },
   };
-  return { store: s, reads, publish: (n: number) => (count = n) };
+  return {
+    store: s,
+    reads,
+    publish: (n: number) => (count = n),
+    /** Withdraws every version, as fdl withdraw does: in the list, and in place of the manifests */
+    withdraw: (why: string) => (reason = why),
+    /** Leaves the first version out of the list, like a commit that is pushed and not published */
+    unlist: () => (unlisted = true),
+  };
 };
 
 /** Collects what a call passes to waitUntil */
@@ -128,20 +141,39 @@ describe("follow", () => {
     expect((await followed()).value).toBe("2.0.1");
   });
 
-  it("stays in the range, and never reads a pinned version again", async () => {
+  it.each(["latest", "^1", "1.0.0", "commit", "unlisted commit"])(
+    "lets go of a withdrawn version and says so (%s)",
+    async (kind) => {
+      const { store: s, withdraw, unlist } = publishing();
+      const { commit } = (await follow(s, () => null, "1.0.0")()).version;
+      if (kind === "unlisted commit") unlist();
+      const followed = follow(s, (v) => v.commit, kind.endsWith("commit") ? commit : kind);
+      const { waitUntil, settle } = collector();
+      expect((await followed(waitUntil)).value).toBe(commit);
+      withdraw("private rows");
+      later();
+      await followed(waitUntil);
+      await settle();
+      await expect(followed(waitUntil)).rejects.toThrow(ExpiredError);
+      await expect(followed(waitUntil)).rejects.toThrow("private rows");
+    },
+  );
+
+  it("stays in the range, and loads a pinned version once", async () => {
     const { store: s, publish } = publishing();
     const { commit } = (await follow(s, () => null, "1.0.0")()).version;
     for (const rev of ["^1", "1.0.0", commit]) {
       publish(1);
-      const followed = follow(s, (v) => v.number, rev);
-      const { waitUntil, settle, count } = collector();
+      let loads = 0;
+      const followed = follow(s, (v) => (loads++, v.number), rev);
+      const { waitUntil, settle } = collector();
       await followed(waitUntil);
       publish(3);
       later();
       await followed(waitUntil);
-      expect(count()).toBe(rev === "^1" ? 1 : 0);
-      await settle();
+      expect(await settle()).toEqual([{ status: "fulfilled", value: undefined }]);
       expect((await followed()).value).toBe("1.0.0");
+      expect(loads).toBe(1);
     }
   });
 });

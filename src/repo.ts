@@ -128,9 +128,6 @@ const asked = (rev: string): ((version: number[]) => boolean) => {
   return (v) => v[0] === from[0] && compare(v, from) >= 0;
 };
 
-/** Whether rev always names the same content: a commit ID or an exact version number */
-export const isPinned = (rev: string): boolean => COMMIT_ID.test(rev) || numbers(rev) !== undefined;
-
 const readList = async (store: Store): Promise<Listed[] | null> => {
   const text = await store.text(LIST);
   if (text === null) return null;
@@ -150,7 +147,7 @@ const checkLive = (v: Listed): Listed => {
 const isLive = (v: Listed) => v["fdl:withdrawn"] === undefined && v["fdl:expired"] === undefined;
 
 /** The version in the list that rev asks for: the highest one whose data is still there */
-export const resolve = async (store: Store, rev: string): Promise<Listed> => {
+const resolve = async (store: Store, rev: string): Promise<Listed> => {
   const wanted = asked(rev);
   const list = await readList(store);
   if (!list) throw new NotFoundError(LIST);
@@ -181,10 +178,20 @@ const readManifest = async (store: Store, key: string, commit: string): Promise<
 };
 
 /** Reads the manifest of a version in the list */
-export const readListed = async (store: Store, listed: Listed): Promise<Version> => {
+const readListed = async (store: Store, listed: Listed): Promise<Version> => {
   const commit = listed["fdl:commit"];
   const manifest = await readManifest(store, keyOf(listed.path, LIST), commit);
   return { commit, number: listed["fdl:version"], created: manifest.created, manifest };
+};
+
+/** The commit that rev names now. Throws ExpiredError when its data was deleted */
+export const currentCommit = async (store: Store, rev: string): Promise<string> => {
+  if (!COMMIT_ID.test(rev)) return (await resolve(store, rev))["fdl:commit"];
+  const listed = (await readList(store))?.find((v) => v["fdl:commit"] === rev);
+  // Only its manifest tells that a commit that is not published was withdrawn
+  if (listed) checkLive(listed);
+  else await readManifest(store, `commits/${rev}.json`, rev);
+  return rev;
 };
 
 /** Reads a commit by its ID. It may be one that is pushed and not published */

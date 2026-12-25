@@ -53,7 +53,9 @@ const towns = follow(store, (version) => readTable(store, version, "main.town"),
 const { version, value } = await towns((p) => ctx.waitUntil(p.catch(console.error)));
 ```
 
-At most once a minute, a call also reads the version list again and passes that work to `waitUntil`. A new version is loaded there, and replaces the held one only when `load` has finished. When the read or `load` fails, the held version stays and the promise rejects. Without `waitUntil`, the first version is kept. A version number or a commit ID is read only once.
+At most once a minute, a call also reads the version list again and passes that work to `waitUntil`. A new version is loaded there, and replaces the held one only when `load` has finished. When the read or `load` fails, the held version stays and the promise rejects. Without `waitUntil`, the first version is kept. A version number or a commit ID is loaded only once.
+
+When that read finds that the held version was withdrawn or expired and no other takes its place, the next call throws `ExpiredError` with the reason.
 
 ## Reading files
 
@@ -90,7 +92,7 @@ A store is where the dataset's root is. Keys are paths under it (`datapackage.js
 | `r2Store(bucket, prefix)` | An R2 binding in Workers |
 | `fileStore(dir)` from `@queria-io/fdl/node` | A local folder |
 
-Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines. `isImmutable(key)` tells a caching store which objects never change: all but the version list.
+Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines. `isImmutable(key)` tells a caching store which objects it can keep for good: all but the version list and what describes one version (`commits/`, `catalog/`, `rest/`). `fdl withdraw` replaces a manifest with the reason, so keep those for a minute at most, or readers get a 404 for the deleted data instead of `ExpiredError`.
 
 ## Caching footers
 

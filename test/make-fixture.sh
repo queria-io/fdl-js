@@ -1,72 +1,76 @@
 #!/usr/bin/env bash
-# Builds test/fixture/repo with the fdl CLI (https://github.com/queria-io/fdl).
-# Usage: FDL="uvx --from fdl-cli fdl" test/make-fixture.sh
-# PYTHON is a Python with duckdb, such as the fdl-cli tool environment
+# Builds test/fixture/repo with the fdl v2 command (https://github.com/queria-io/fdl).
+# Usage: FDL=fdl PYTHON=python test/make-fixture.sh
+# PYTHON has duckdb 2 or later
 set -euo pipefail
 cd "$(dirname "$0")/fixture"
-FDL=${FDL:-fdl}
+FDL=$(command -v "${FDL:-fdl}")
+PYTHON=${PYTHON:-python}
+export FDL_AUTHOR_NAME=test
 rm -rf repo work && mkdir work
-$FDL init repo/
-attach() {
-  [ -f work/lake.sqlite ] || $FDL clone repo/ work/lake.sqlite >/dev/null
-  printf "ATTACH 'ducklake:work/lake.sqlite' AS lake (DATA_PATH '%s', OVERRIDE_DATA_PATH true, META_TYPE 'sqlite', DATA_INLINING_ROW_LIMIT 0)" "$PWD/repo/tables/"
-}
 sql() {
-  ${PYTHON:-python} - "$1" "$(attach)" <<'PY'
+  "$PYTHON" - "$1" <<'PY'
 import sys, duckdb
 con = duckdb.connect()
-con.execute("INSTALL ducklake; LOAD ducklake; INSTALL sqlite; LOAD sqlite;")
-con.execute(sys.argv[2])
+con.execute("INSTALL ducklake; LOAD ducklake")
+con.execute("ATTACH 'ducklake:work/lake.duckdb' AS lake (DATA_PATH 'work/tables/', DATA_INLINING_ROW_LIMIT 0)")
 con.execute(sys.argv[1])
 PY
 }
+release() {
+  "$FDL" -C work commit -m "$1"
+  "$FDL" -C work push
+  "$FDL" -C work publish
+}
+$FDL -C work init
+"$PYTHON" - <<'PY'
+import json
+path = "work/datapackage.json"
+package = json.load(open(path))
+package["name"] = "lake"
+package["fdl:ducklake"] = {"catalog": "lake.duckdb", "path": "tables/"}
+package["fdl:publish"] = {"local": {"url": "https://example.org/lake/", "store": "../repo"}}
+json.dump(package, open(path, "w"))
+PY
 sql "
-CALL ducklake_set_option('lake', 'parquet_row_group_size', 2048);
-CALL ducklake_set_option('lake', 'parquet_compression', 'zstd');
+CALL lake.set_option('parquet_row_group_size', 2048);
+CALL lake.set_option('parquet_compression', 'zstd');
 CREATE SCHEMA lake.geo;
 CREATE TABLE lake.geo.town AS
-  SELECT printf('%06d', i // 1000) AS lg_code, i AS n, 'town ' || i AS name
-  FROM range(10000) t(i) ORDER BY lg_code;
+  SELECT printf('%06d', i // 1000) AS local_government_code, i AS n, 'town ' || i AS name
+  FROM range(10000) t(i) ORDER BY local_government_code;
 CREATE TABLE lake.main.gone AS SELECT i FROM range(10) t(i);
 CREATE TABLE lake.main.renamed AS SELECT i AS a FROM range(10) t(i);
+CREATE TABLE lake.main.widened AS SELECT 1::INTEGER AS a, 4294967295::UINTEGER AS u;
 CREATE TABLE lake.main.empty (x INTEGER);
 CREATE TABLE lake.main.nested AS
   SELECT 1 AS id, {'a': 1, 'b': 'x'} AS s, [{'p': 1}] AS l, MAP {'k': {'q': 2}} AS m;
 "
-$FDL commit work/lake.sqlite -m "First" --author test
-$FDL push work/lake.sqlite
-rm -rf work/lake.sqlite*
+release First
 sql "
 DELETE FROM lake.main.gone WHERE i < 3;
 ALTER TABLE lake.main.renamed RENAME COLUMN a TO b;
 INSERT INTO lake.main.renamed SELECT i AS b FROM range(10, 13) t(i);
 ALTER TABLE lake.main.renamed ADD COLUMN c VARCHAR;
 UPDATE lake.main.renamed SET c = 'x' WHERE b = 12;
+ALTER TABLE lake.main.widened ALTER a TYPE BIGINT;
+INSERT INTO lake.main.widened VALUES (2, 3);
 ALTER TABLE lake.main.nested RENAME COLUMN s.a TO a2;
-ALTER TABLE lake.main.nested ADD COLUMN s.c INTEGER DEFAULT 5;
+ALTER TABLE lake.main.nested ADD COLUMN s.c INTEGER;
 ALTER TABLE lake.main.nested RENAME COLUMN l.element.p TO p2;
 ALTER TABLE lake.main.nested RENAME COLUMN m.value.q TO q2;
-ALTER TABLE lake.main.nested ADD COLUMN d DATE DEFAULT '2020-01-02';
-ALTER TABLE lake.main.nested ADD COLUMN ts TIMESTAMP DEFAULT '2020-01-02 03:04:05.123456';
-ALTER TABLE lake.main.nested ADD COLUMN tz TIMESTAMPTZ DEFAULT '2020-01-02 03:04:05+09';
-ALTER TABLE lake.main.nested ADD COLUMN dec DECIMAL(10,2) DEFAULT 12.34;
-ALTER TABLE lake.main.nested ADD COLUMN tm TIME DEFAULT '03:04:05.5';
-ALTER TABLE lake.main.nested ADD COLUMN bl BLOB DEFAULT '\\x01B';
-ALTER TABLE lake.main.nested ADD COLUMN h HUGEINT DEFAULT 3;
-ALTER TABLE lake.main.nested ADD COLUMN js JSON DEFAULT '{\"a\":1}';
 INSERT INTO lake.main.nested (id, s, l, m) VALUES (2, {'a2': 3, 'b': 'y', 'c': 4}, [{'p2': 5}], MAP {'j': {'q2': 6}});
-USE lake;
-CREATE VIEW main.town_count AS SELECT lg_code, count(*) AS towns FROM geo.town GROUP BY lg_code;
 "
-$FDL commit work/lake.sqlite -m "Second" --author test
-$FDL push work/lake.sqlite
-rm -rf work/lake.sqlite*
+release Second
+# Only the data changes
+sql "DELETE FROM lake.main.gone WHERE i < 5"
+release Third
 rm -rf work
-# The reader never opens the metadata or the profiles; leave them out to keep the fixture small
-rm -r repo/versions/*/metadata.db repo/versions/*/profiles
+# The reader opens nothing but the version list, the manifests and the data; leave the rest out
+rm -rf repo/catalog repo/rest repo/profiles repo/history repo/releases repo/commits/*.db
 # A plain Parquet file for the row group filters: kind is not sorted, so only its bloom filter
 # tells the groups apart; addr is sorted, in code point order
-${PYTHON:-python} - <<'PY'
+"$PYTHON" - <<'PY'
 import duckdb
 duckdb.connect().execute("""
 COPY (

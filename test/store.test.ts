@@ -48,7 +48,7 @@ const bucket: R2Like = {
 const readTown = async (store: ReturnType<typeof httpStore>) => {
   const file = tableFiles(await open(store), "geo.town")![0]!;
   expect(await store.size(file.key)).toBe(file.bytes);
-  return readWhere(await openParquet(store, file), "lg_code", "000009", ["n"]);
+  return readWhere(await openParquet(store, file), "local_government_code", "000009", ["n"]);
 };
 
 describe("stores", () => {

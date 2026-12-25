@@ -1,0 +1,54 @@
+{
+  "name": "lake",
+  "profile": "data-package-catalog",
+  "resources": [
+    {
+      "name": "1.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "path": "commits/01a2aabb-b258-7595-afda-163a1d067910.json",
+      "hash": "sha256:769fa720b4cfa48090a3697feb9b5f095367f7353f51e31f6a263fd5340c6051",
+      "fdl:version": "1.0.0",
+      "fdl:commit": "01a2aabb-b258-7595-afda-163a1d067910",
+      "fdl:catalog": "catalog/01a2aabb-b258-7595-afda-163a1d067910/",
+      "fdl:published": "2026-12-25T01:05:57Z",
+      "created": "2026-12-25T01:05:57Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "First"
+    },
+    {
+      "name": "2.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "path": "commits/01a2aabb-b9d5-7479-8d68-c1147e18dfed.json",
+      "hash": "sha256:866e4b7b060cc31e84d0fe02a09512876846e56af626c73d721c84427404db35",
+      "fdl:version": "2.0.0",
+      "fdl:commit": "01a2aabb-b9d5-7479-8d68-c1147e18dfed",
+      "fdl:catalog": "catalog/01a2aabb-b9d5-7479-8d68-c1147e18dfed/",
+      "fdl:published": "2026-12-25T01:05:59Z",
+      "created": "2026-12-25T01:05:59Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "Second"
+    },
+    {
+      "name": "2.0.1",
+      "profile": "data-package",
+      "format": "json",
+      "path": "commits/01a2aabb-bf2e-73e4-93a0-800eebcb6af8.json",
+      "hash": "sha256:eccd1aee9d2583464339a88bc82e8bd8ca958d33348a4c11e71c9cdd44985304",
+      "fdl:version": "2.0.1",
+      "fdl:commit": "01a2aabb-bf2e-73e4-93a0-800eebcb6af8",
+      "fdl:catalog": "catalog/01a2aabb-bf2e-73e4-93a0-800eebcb6af8/",
+      "fdl:published": "2026-12-25T01:06:00Z",
+      "created": "2026-12-25T01:06:00Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "Third"
+    }
+  ]
+}

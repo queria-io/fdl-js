@@ -1,0 +1,309 @@
+{
+  "$schema": "https://fdl.queria.io/profiles/2/datapackage.json",
+  "name": "lake",
+  "fdl:id": "01a2aabb-a98b-70a8-b2e5-e80ac623b508",
+  "resources": [
+    {
+      "name": "geo.town",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "string",
+            "fdl:type": "string",
+            "name": "local_government_code",
+            "fdl:id": 1
+          },
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "n",
+            "fdl:id": 2
+          },
+          {
+            "type": "string",
+            "fdl:type": "string",
+            "name": "name",
+            "fdl:id": 3
+          }
+        ]
+      },
+      "fdl:lastColumnId": 3,
+      "fdl:files": [
+        {
+          "path": "tables/geo/town/ducklake-01a2aabb-ab9c-7110-b90c-d39911e67188.parquet",
+          "bytes": 20713,
+          "rows": 10000,
+          "lower": {
+            "1": "000000",
+            "2": "0",
+            "3": "town 0"
+          },
+          "upper": {
+            "1": "000009",
+            "2": "9999",
+            "3": "town 9999"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 0,
+            "3": 0
+          },
+          "hash": "sha256:98de9c0982db074d08e4714803b095efa87e4927f4202dfe974f98664e95cf02"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/00d3a1a0b45d72f529530dfa0d37a52eeb5e4744a2c97ff89f648fa5fae98d9e.json",
+        "bytes": 2748,
+        "hash": "sha256:00d3a1a0b45d72f529530dfa0d37a52eeb5e4744a2c97ff89f648fa5fae98d9e"
+      }
+    },
+    {
+      "name": "main.empty",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "x",
+            "fdl:id": 1
+          }
+        ]
+      },
+      "fdl:lastColumnId": 1,
+      "fdl:files": [],
+      "fdl:profile": {
+        "path": "profiles/86c27bf50d22da945ec93d36979aea73783743d508de2fe3d41aaae12f6b3103.json",
+        "bytes": 198,
+        "hash": "sha256:86c27bf50d22da945ec93d36979aea73783743d508de2fe3d41aaae12f6b3103"
+      }
+    },
+    {
+      "name": "main.gone",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "i",
+            "fdl:id": 1
+          }
+        ]
+      },
+      "fdl:lastColumnId": 1,
+      "fdl:files": [
+        {
+          "path": "tables/main/gone/ducklake-01a2aabb-abe7-74ef-a34a-9fb9f185e593.parquet",
+          "bytes": 271,
+          "rows": 10,
+          "lower": {
+            "1": "0"
+          },
+          "upper": {
+            "1": "9"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "hash": "sha256:6b3354f2e94fe55ec650a45d8a0a01ccfd7ae1f2d0f6167db5f919b851327a09"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/79e128468a56cf476ba1b5dac671088e15cedb06332d55bc1513bfa902a68e9c.json",
+        "bytes": 890,
+        "hash": "sha256:79e128468a56cf476ba1b5dac671088e15cedb06332d55bc1513bfa902a68e9c"
+      }
+    },
+    {
+      "name": "main.nested",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "id",
+            "fdl:id": 1
+          },
+          {
+            "fdl:type": "struct",
+            "fdl:fields": [
+              {
+                "fdl:type": "int",
+                "fdl:id": 3,
+                "name": "a"
+              },
+              {
+                "fdl:type": "string",
+                "fdl:id": 4,
+                "name": "b"
+              }
+            ],
+            "type": "object",
+            "name": "s",
+            "fdl:id": 2
+          },
+          {
+            "fdl:type": "list",
+            "fdl:element": {
+              "fdl:type": "struct",
+              "fdl:fields": [
+                {
+                  "fdl:type": "int",
+                  "fdl:id": 7,
+                  "name": "p"
+                }
+              ],
+              "fdl:id": 6
+            },
+            "type": "array",
+            "name": "l",
+            "fdl:id": 5
+          },
+          {
+            "fdl:type": "map",
+            "fdl:key": {
+              "fdl:type": "string",
+              "fdl:id": 9
+            },
+            "fdl:value": {
+              "fdl:type": "struct",
+              "fdl:fields": [
+                {
+                  "fdl:type": "int",
+                  "fdl:id": 11,
+                  "name": "q"
+                }
+              ],
+              "fdl:id": 10
+            },
+            "type": "object",
+            "name": "m",
+            "fdl:id": 8
+          }
+        ]
+      },
+      "fdl:lastColumnId": 11,
+      "fdl:files": [
+        {
+          "path": "tables/main/nested/ducklake-01a2aabb-ad09-7db8-95f8-4dbdbf28bb8b.parquet",
+          "bytes": 928,
+          "rows": 1,
+          "lower": {
+            "1": "1"
+          },
+          "upper": {
+            "1": "1"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "hash": "sha256:bcae80ddb960c1fe07792ca02525671f6ded732b2b14bdba2cdd38e3a9ca9d37"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/156d6b29c1f2c6a4de2b9ab9f3babef8d2ec111134dc726bf3d3f8af2bd69896.json",
+        "bytes": 384,
+        "hash": "sha256:156d6b29c1f2c6a4de2b9ab9f3babef8d2ec111134dc726bf3d3f8af2bd69896"
+      }
+    },
+    {
+      "name": "main.renamed",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "a",
+            "fdl:id": 1
+          }
+        ]
+      },
+      "fdl:lastColumnId": 1,
+      "fdl:files": [
+        {
+          "path": "tables/main/renamed/ducklake-01a2aabb-ac34-7572-8de0-5544f8f48abe.parquet",
+          "bytes": 271,
+          "rows": 10,
+          "lower": {
+            "1": "0"
+          },
+          "upper": {
+            "1": "9"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "hash": "sha256:ba5a33bed3bf8b9429f2ba8afa2e264567619044f777d8143d463e477b8463bd"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/b6a53d6244f6de33ff8c00542420c092272de843d56f7e4574d9a900e0efe573.json",
+        "bytes": 890,
+        "hash": "sha256:b6a53d6244f6de33ff8c00542420c092272de843d56f7e4574d9a900e0efe573"
+      }
+    },
+    {
+      "name": "main.widened",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "a",
+            "fdl:id": 1
+          },
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "u",
+            "fdl:id": 2
+          }
+        ]
+      },
+      "fdl:lastColumnId": 2,
+      "fdl:files": [
+        {
+          "path": "tables/main/widened/ducklake-01a2aabb-ac89-7be9-91ba-6a3343747f8f.parquet",
+          "bytes": 313,
+          "rows": 1,
+          "lower": {
+            "1": "1",
+            "2": "4294967295"
+          },
+          "upper": {
+            "1": "1",
+            "2": "4294967295"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 0
+          },
+          "hash": "sha256:c3745a19354c19c54cb5c0d6b8cd2d73afd8b339c8fc03b89dfc0628540b7a68"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/e58ea4b92d31ca6a097970144b0f545af0b6fa22b4bc4938cc6a42f2bf55b730.json",
+        "bytes": 568,
+        "hash": "sha256:e58ea4b92d31ca6a097970144b0f545af0b6fa22b4bc4938cc6a42f2bf55b730"
+      }
+    }
+  ],
+  "fdl:author": {
+    "name": "test"
+  },
+  "fdl:message": "First",
+  "fdl:gitHead": "88a81a0071a222f2bbca415dc1ccdceb7d692735",
+  "fdl:commit": "01a2aabb-b258-7595-afda-163a1d067910",
+  "created": "2026-12-25T01:05:57Z"
+}

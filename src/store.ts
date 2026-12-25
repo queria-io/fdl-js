@@ -2,7 +2,7 @@
 
 /**
  * A read-only view of a dataset's root. Keys are the layout's paths relative
- * to the root (fdl.json, refs/heads/main, versions/<ID>/version.json, tables/...)
+ * to the root (datapackage.json, commits/<ID>.json, tables/...)
  */
 export type Store = {
   /**
@@ -61,9 +61,9 @@ export type HttpOptions = {
   headers?: Record<string, string>;
 };
 
-// HEAD, refs and expired.json change; everything else in a dataset never does
-const mutable = (key: string) =>
-  key === "HEAD" || key === "refs.json" || key.startsWith("refs/") || key.endsWith("/expired.json");
+/** Whether the object at key never changes, so that a cache can keep it. Only the version list does */
+export const isImmutable = (key: string): boolean =>
+  key !== "datapackage.json" && key !== "rest/v1/config";
 
 /** A dataset served over HTTP at root (ending in "/") */
 export const httpStore = (
@@ -100,7 +100,7 @@ export const httpStore = (
   return {
     id: base.href,
     text: async (key) => {
-      const res = await request(key, mutable(key) ? { cache: "no-store" } : {});
+      const res = await request(key, isImmutable(key) ? {} : { cache: "no-store" });
       return ok(res, key) ? res.text() : null;
     },
     size: async (key) => {

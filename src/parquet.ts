@@ -94,29 +94,32 @@ const isFooter = (footer: ArrayBuffer, size: number): boolean => {
   );
 };
 
-/** The footer (metadata and the last 8 bytes). One read when tables.json gives footer_bytes */
-const readFooter = async (file: AsyncBuffer, footerBytes?: number): Promise<ArrayBuffer> => {
+/** How much of the end of a file is read to find its footer. Most footers fit in one read */
+const TAIL_BYTES = 64 * 1024;
+
+/** The footer (metadata and the last 8 bytes), in one read when it fits in TAIL_BYTES, else two */
+const readFooter = async (file: AsyncBuffer): Promise<ArrayBuffer> => {
   const size = file.byteLength;
-  const guess = footerBytes !== undefined && footerBytes + 8 <= size ? footerBytes + 8 : 8;
-  const tail = await file.slice(size - guess, size);
+  const tailLength = Math.min(size, TAIL_BYTES);
+  const tail = await file.slice(size - tailLength, size);
   const view = new DataView(tail);
-  if (view.getUint32(guess - 4, true) !== MAGIC)
+  if (tail.byteLength < 8 || view.getUint32(tail.byteLength - 4, true) !== MAGIC)
     throw new Error("not a Parquet file (no PAR1 at the end)");
-  const length = view.getUint32(guess - 8, true) + 8;
+  const length = view.getUint32(tail.byteLength - 8, true) + 8;
   if (length > size) throw new Error("Parquet footer is longer than the file");
-  return length <= guess ? tail.slice(guess - length) : file.slice(size - length, size);
+  return length <= tail.byteLength
+    ? tail.slice(tail.byteLength - length)
+    : file.slice(size - length, size);
 };
 
 /**
  * A table's column as one data file holds it: its name in the file (undefined when the file was
- * written before the column was added), the value rows of such a file hold, and the conversion
- * from the file's values to the column as it is now (renamed or added struct fields, integers
- * widened to int64)
+ * written before the column was added, so its rows hold null), and the conversion from the file's
+ * values to the column as it is now (renamed or added struct fields, integers widened to long)
  */
 export type FileColumn = {
   name: string;
   physical: string | undefined;
-  fill: () => unknown;
   convert: (value: unknown) => unknown;
 };
 
@@ -124,7 +127,7 @@ export type ParquetFile = {
   key: string;
   file: AsyncBuffer;
   metadata: FileMetaData;
-  /** The table's columns, in tables.json's order, when the DataFile gave them */
+  /** The table's columns, in the manifest's order, when the DataFile gave them */
   columns?: FileColumn[];
   /** Positions of the deleted rows, when the DataFile has a delete file */
   deleted?: Set<number>;
@@ -170,98 +173,9 @@ const nestedFor = (node: Node, column: Column): Node | undefined =>
     .flatMap((g) => g.children)
     .find((n) => n.id === undefined && n.name === column.name);
 
-const INTEGER = new Set(["int8", "int16", "int32", "uint8", "uint16", "uint32"]);
-const BIGINT = new Set(["int64", "uint64"]);
-// hyparquet returns DOUBLE, which DuckDB writes for 128-bit integers, and decimals as numbers
-const NUMBER = /^(float32|float64|int128|uint128|decimal\(.*\))$/;
-const TIMESTAMP = /^timestamp(tz|_s|_ms|_ns)?$/;
-
-/** DuckDB writes infinities and NaN as inf, -inf and nan, which Number() does not read */
-const SPECIAL: Record<string, number> = { inf: Infinity, "-inf": -Infinity, nan: NaN };
-const float = (text: string) => SPECIAL[text.toLowerCase()] ?? Number(text);
-
-/**
- * A date or timestamp as DuckDB writes it ("2020-01-02 03:04:05.123456", "...+09",
- * "0044-03-15 (BC) 12:00:00", "10000-01-01"), as a Date. Like hyparquet, the microseconds since
- * the epoch are divided by 1000 toward zero, so times before 1970 land on the same millisecond
- */
-const timestamp = (text: string): Date => {
-  const m =
-    /^(\d{4,})-(\d\d)-(\d\d)( \(BC\))?(?:[ T](\d\d):(\d\d):(\d\d)(\.\d+)?)?(?:([+-])(\d\d)(?::?(\d\d))?)?$/.exec(
-      text,
-    );
-  if (!m) return new Date(text);
-  const [, y, mo, d, bc, h = "0", mi = "0", s = "0", fraction = "", sign, oh = "0", om = "0"] = m;
-  const base = new Date(0);
-  // DuckDB writes year 0 as 0001 (BC)
-  base.setUTCFullYear(bc ? 1 - Number(y) : Number(y), Number(mo) - 1, Number(d));
-  base.setUTCHours(Number(h), Number(mi), Number(s), 0);
-  const offset = (sign === "-" ? -1 : 1) * (Number(oh) * 60 + Number(om)) * 60_000;
-  const micros =
-    BigInt(base.getTime() - offset) * 1000n + BigInt(fraction.slice(1).padEnd(6, "0").slice(0, 6));
-  return new Date(Number(micros / 1000n));
-};
-
-/**
- * A time of day ("03:04:05.123456", "03:04:05+09") in units of 1e-digits seconds, as hyparquet
- * returns TIME. A time with a time zone is moved to UTC, as DuckDB writes it
- */
-const timeOfDay = (text: string, digits: number): bigint => {
-  const m = /^(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(?:([+-])(\d\d)(?::?(\d\d))?)?$/.exec(text);
-  if (!m) throw new FdlError(`not a time: ${text}`);
-  const [, h, mi, sec, fraction = "", sign, oh = "0", om = "0"] = m;
-  const unit = 10n ** BigInt(digits);
-  const day = 86_400n * unit;
-  const offset = (sign === "-" ? -1n : 1n) * BigInt(Number(oh) * 3600 + Number(om) * 60) * unit;
-  const value =
-    BigInt((Number(h) * 60 + Number(mi)) * 60 + Number(sec)) * unit +
-    BigInt(fraction.padEnd(digits, "0").slice(0, digits)) -
-    (sign ? offset : 0n);
-  return ((value % day) + day) % day;
-};
-
-/** A blob as DuckDB writes it (\\x01 for a byte), decoded as hyparquet decodes BYTE_ARRAY */
-const blob = (text: string): string =>
-  new TextDecoder().decode(
-    new Uint8Array(
-      text
-        .split(/(\\x[0-9a-fA-F]{2})/)
-        .flatMap((part) =>
-          /^\\x[0-9a-fA-F]{2}$/.test(part)
-            ? [parseInt(part.slice(2), 16)]
-            : [...new TextEncoder().encode(part)],
-        ),
-    ),
-  );
-
-/**
- * The value a column's default text stands for, typed as hyparquet returns the column. This
- * covers every type DuckLake takes a default for; DuckLake refuses defaults of struct, list and
- * map columns, so another type means a writer this reader does not know
- */
-const parseDefault = ({ name, type }: Column, text: string): unknown => {
-  if (INTEGER.has(type)) return Number(text);
-  if (BIGINT.has(type)) return BigInt(text);
-  if (NUMBER.test(type)) return float(text);
-  if (type === "boolean") return text === "true";
-  if (type === "date" || TIMESTAMP.test(type)) return timestamp(text);
-  if (type === "time" || type === "timetz") return timeOfDay(text, 6);
-  if (type === "time_ns") return timeOfDay(text, 9);
-  if (type === "blob") return blob(text);
-  if (type === "json") return JSON.parse(text);
-  // hyparquet returns UUIDs as lower-case text, as DuckDB writes them
-  if (type === "varchar" || type === "uuid") return text;
-  throw new FdlError(`cannot fill ${name}: a default of type ${type}`);
-};
-
-const defaultValue = (column: Column): (() => unknown) => {
-  const text = column.default;
-  return text === undefined ? () => null : () => parseDefault(column, text);
-};
-
 /**
  * Converts a file's value of a column to the column as it is now. Struct fields are found by
- * field_id, so renamed fields take their new names and fields added later their defaults
+ * field_id, so renamed fields take their new names and fields added later are null
  */
 const converter = (column: Column, node: Node): ((value: unknown) => unknown) => {
   const children = column.children ?? [];
@@ -272,7 +186,6 @@ const converter = (column: Column, node: Node): ((value: unknown) => unknown) =>
         name: c.name,
         physical: n?.name,
         convert: n && converter(c, n),
-        fill: defaultValue(c),
       };
     });
     return (value) =>
@@ -282,7 +195,7 @@ const converter = (column: Column, node: Node): ((value: unknown) => unknown) =>
             fields.map((f) => [
               f.name,
               f.physical === undefined || !f.convert
-                ? f.fill()
+                ? null
                 : f.convert((value as Record<string, unknown>)[f.physical]),
             ]),
           );
@@ -302,7 +215,7 @@ const converter = (column: Column, node: Node): ((value: unknown) => unknown) =>
         : value;
   }
   // A column widened from a narrower integer type keeps numbers in the files written before
-  if (BIGINT.has(column.type)) return (v) => (typeof v === "number" ? BigInt(v) : v);
+  if (column.type === "long") return (v) => (typeof v === "number" ? BigInt(v) : v);
   return (v) => v;
 };
 
@@ -314,7 +227,6 @@ const fileColumns = (metadata: FileMetaData, columns: Column[]): FileColumn[] =>
     return {
       name: c.name,
       physical: node?.name,
-      fill: defaultValue(c),
       convert: node ? converter(c, node) : (v) => v,
     };
   });
@@ -336,7 +248,7 @@ const deletedPositions = async (
  */
 export const openParquet = async (
   store: Store,
-  { key, bytes, footerBytes, deletes, columns }: DataFile,
+  { key, bytes, deletes, columns }: DataFile,
   options: OpenOptions = {},
 ): Promise<ParquetFile> => {
   const { cache, onRead } = options;
@@ -347,7 +259,7 @@ export const openParquet = async (
     // footer is read from the file
     const hit = await cache?.get(cacheKey).catch(() => undefined);
     if (hit && isFooter(hit, bytes)) return hit;
-    const read = await readFooter(file, footerBytes);
+    const read = await readFooter(file);
     await cache?.put(cacheKey, read).catch(() => {});
     return read;
   };
@@ -598,7 +510,7 @@ const bloomFiltered = async (
  * Reads the rows given (all of them by default), the columns given (all by default), leaving out
  * deleted rows. With the table's columns, columns are found by field_id, so a renamed column is
  * read under its new name, a dropped one is left out, and one added after the file was written
- * holds its default (or null). Without them, columns the file lacks are left out
+ * holds null. Without them, columns the file lacks are left out
  */
 export const readRows = async <T = Record<string, unknown>>(
   { file, metadata, columns: table, deleted }: ParquetFile,
@@ -635,7 +547,7 @@ export const readRows = async <T = Record<string, unknown>>(
         );
   return keep(rows).map((row) =>
     Object.fromEntries(
-      wanted.map((c) => [c.name, c.physical === undefined ? c.fill() : c.convert(row[c.physical])]),
+      wanted.map((c) => [c.name, c.physical === undefined ? null : c.convert(row[c.physical])]),
     ),
   ) as T[];
 };
@@ -669,10 +581,9 @@ export const readWhere = async <T = Record<string, unknown>>(
   checkCondition(condition);
   const match = matches(condition);
   const physical = c ? c.physical : column;
-  // A column added after the file was written holds the same value in every row
-  if (physical === undefined && !match(c!.fill())) return [];
+  // A column added after the file was written is null in every row, and null matches nothing
+  if (physical === undefined) return [];
   const ranges = await (async () => {
-    if (physical === undefined) return [{ rowStart: 0, rowEnd: Number(parquet.metadata.num_rows) }];
     const groups = groupsFor(parquet.metadata, physical, condition);
     const values = equalTo(condition);
     return merged(
@@ -686,277 +597,4 @@ export const readWhere = async <T = Record<string, unknown>>(
     ),
   );
   return rows.flat().filter((row) => match(row[column])) as T[];
-};
-
-/**
- * What readFilter compares a column with, in hyparquet's filter shape: a value (=, or IS NULL for
- * null), or operators that must all hold. `$prefix` (LIKE 'xxx%') is fdl-js's own
- */
-export type Operator = {
-  $eq?: Value | null;
-  $ne?: Value | null;
-  $gt?: Value;
-  $gte?: Value;
-  $lt?: Value;
-  $lte?: Value;
-  $in?: readonly (Value | null)[];
-  $nin?: readonly (Value | null)[];
-  $prefix?: string;
-  $not?: Operator;
-};
-
-/**
- * Conditions on several columns, in hyparquet's filter shape: `{ a: 1, b: { $gte: 2 } }` (each
- * column's condition holds), `{ $and: [...] }`, `{ $or: [...] }` and `{ $nor: [...] }`
- */
-export type Filter =
-  | { $and: readonly Filter[] }
-  | { $or: readonly Filter[] }
-  | { $nor: readonly Filter[] }
-  | { [column: string]: Value | null | Operator };
-
-const OPERATORS = new Set([
-  "$eq",
-  "$ne",
-  "$gt",
-  "$gte",
-  "$lt",
-  "$lte",
-  "$in",
-  "$nin",
-  "$prefix",
-  "$not",
-]);
-const LOGICAL = new Set(["$and", "$or", "$nor"]);
-
-const isOperator = (c: unknown): c is Operator =>
-  typeof c === "object" && c !== null && !(c instanceof Date) && !Array.isArray(c);
-
-/** One column's condition */
-type Leaf = { column: string; condition: Value | null | Operator };
-
-/** A filter as a tree of AND, OR and NOR over column conditions */
-type Clause = { op: "and" | "or" | "nor"; of: Clause[] } | { op: "leaf"; leaf: Leaf };
-
-const checkOperator = (column: string, operator: Operator): void => {
-  for (const [k, v] of Object.entries(operator)) {
-    if (!OPERATORS.has(k)) throw new Error(`${column}: unknown operator ${k}`);
-    if ((k === "$in" || k === "$nin") && !Array.isArray(v))
-      throw new Error(`${column}: ${k} takes a list`);
-    if (k === "$prefix" && typeof v !== "string") throw new Error(`${column}: $prefix takes text`);
-    if (k === "$not") {
-      if (!isOperator(v)) throw new Error(`${column}: $not takes operators`);
-      checkOperator(column, v);
-    }
-  }
-};
-
-/** The filter as a tree, checked: unknown operators and keys are refused */
-const parseFilter = (filter: Filter): Clause => {
-  if (typeof filter !== "object" || filter === null || Array.isArray(filter))
-    throw new Error("a filter is an object such as { a: 1, b: { $gte: 2 } }");
-  const keys = Object.keys(filter);
-  const logical = keys.filter((k) => LOGICAL.has(k));
-  if (logical.length > 0) {
-    if (keys.length !== 1) throw new Error(`${logical[0]} stands alone in its object`);
-    const of = (filter as Record<string, unknown>)[logical[0]!];
-    if (!Array.isArray(of)) throw new Error(`${logical[0]} takes a list of filters`);
-    return { op: logical[0]!.slice(1) as "and" | "or" | "nor", of: of.map(parseFilter) };
-  }
-  const leaves = Object.entries(filter as Record<string, Value | null | Operator>).map(
-    ([column, condition]): Clause => {
-      if (column.startsWith("$")) throw new Error(`unknown operator ${column}`);
-      if (isOperator(condition)) checkOperator(column, condition);
-      return { op: "leaf", leaf: { column, condition } };
-    },
-  );
-  return leaves.length === 1 ? leaves[0]! : { op: "and", of: leaves };
-};
-
-const columnsOf = (node: Clause): string[] =>
-  node.op === "leaf" ? [node.leaf.column] : node.of.flatMap(columnsOf);
-
-/** Whether v equals c, where null equals null alone */
-const equals = (v: unknown, c: Value | null) => (c === null ? !known(v) : known(v) && same(v, c));
-
-/**
- * Whether a value matches a column's condition. Null matches an equality with null alone ($eq
- * or $in); every other comparison with null is false, as in SQL. $not matches what its
- * operators do not
- */
-const matchesLeaf = (v: unknown, condition: Value | null | Operator): boolean => {
-  if (!isOperator(condition)) return equals(v, condition);
-  return Object.entries(condition).every(([k, c]) => {
-    if (k === "$eq") return equals(v, c as Value | null);
-    if (k === "$ne") return known(v) && (c === null || !same(v, c as Value));
-    if (k === "$in") return (c as (Value | null)[]).some((x) => equals(v, x));
-    if (k === "$nin") return known(v) && !(c as (Value | null)[]).some((x) => equals(v, x));
-    if (k === "$prefix") return typeof v === "string" && v.startsWith(c as string);
-    if (k === "$not") return !matchesLeaf(v, c as Operator);
-    return known(v) && mayHold({ [k.slice(1)]: c as Value }, v, v);
-  });
-};
-
-const matchesNode = (row: Record<string, unknown>, node: Clause): boolean => {
-  if (node.op === "leaf") return matchesLeaf(row[node.leaf.column], node.leaf.condition);
-  if (node.op === "and") return node.of.every((n) => matchesNode(row, n));
-  if (node.op === "or") return node.of.some((n) => matchesNode(row, n));
-  return !node.of.some((n) => matchesNode(row, n));
-};
-
-/** Whether values between min and max can match a column's condition. Unsure is true */
-const mayHoldLeaf = (condition: Value | null | Operator, min: unknown, max: unknown): boolean => {
-  if (!isOperator(condition)) return condition === null || mayHold(condition, min, max);
-  return Object.entries(condition).every(([k, c]) => {
-    if (k === "$eq") return c === null || mayHold(c as Value, min, max);
-    if (k === "$in") {
-      const values = c as (Value | null)[];
-      return values.includes(null) || mayHold({ in: values as Value[] }, min, max);
-    }
-    if (k === "$prefix") return mayHold({ prefix: c as string }, min, max);
-    if (k === "$gt" || k === "$gte" || k === "$lt" || k === "$lte")
-      return mayHold({ [k.slice(1)]: c as Value }, min, max);
-    // $ne, $nin and $not tell little from min and max
-    return true;
-  });
-};
-
-/** A column of the filter as a file holds it */
-type Placed = {
-  /** Its name in the file, or undefined when the file was written before it was added */
-  physical: string | undefined;
-  /** The value every row holds, for a column the file lacks */
-  fill: () => unknown;
-};
-
-const placed = (parquet: ParquetFile, column: string): Placed => {
-  const c = parquet.columns?.find((t) => t.name === column);
-  if (parquet.columns && !c) throw new Error(`no column ${column}`);
-  return c ? { physical: c.physical, fill: c.fill } : { physical: column, fill: () => null };
-};
-
-/** Each row group's min and max of a leaf column, or undefined where they are not known */
-const groupStats = (metadata: FileMetaData, column: string) => {
-  let found: ReturnType<typeof leafColumn>;
-  try {
-    found = leafColumn(metadata, column);
-  } catch {
-    // A struct, list or map column, or one the file lacks: no statistics to go by
-    return metadata.row_groups.map(() => undefined);
-  }
-  const { index, element } = found;
-  const legacy = element.type !== "BYTE_ARRAY" && element.type !== "FIXED_LEN_BYTE_ARRAY";
-  return metadata.row_groups.map((g) => {
-    const stats = g.columns[index]?.meta_data?.statistics;
-    return {
-      min: stats?.min_value ?? (legacy ? stats?.min : undefined),
-      max: stats?.max_value ?? (legacy ? stats?.max : undefined),
-    };
-  });
-};
-
-/** Whether a row group can hold rows that match */
-const mayHoldNode = (
-  node: Clause,
-  group: number,
-  leafMay: (leaf: Leaf, group: number) => boolean,
-): boolean => {
-  if (node.op === "leaf") return leafMay(node.leaf, group);
-  if (node.op === "and") return node.of.every((n) => mayHoldNode(n, group, leafMay));
-  if (node.op === "or") return node.of.some((n) => mayHoldNode(n, group, leafMay));
-  return true;
-};
-
-/** The values the filter needs a column to equal, at its top level (alone or under $and) */
-const equalities = (node: Clause): { column: string; values: Value[] }[] => {
-  const of = (leaf: Leaf): Value[] | undefined => {
-    const c = leaf.condition;
-    if (!isOperator(c)) return c === null ? undefined : [c];
-    if (c.$eq !== undefined && c.$eq !== null) return [c.$eq];
-    if (c.$in && !c.$in.includes(null)) return c.$in as Value[];
-    return undefined;
-  };
-  const leaves =
-    node.op === "leaf"
-      ? [node.leaf]
-      : node.op === "and"
-        ? node.of.flatMap((n) => (n.op === "leaf" ? [n.leaf] : []))
-        : [];
-  return leaves.flatMap((leaf) => {
-    const values = of(leaf);
-    return values ? [{ column: leaf.column, values }] : [];
-  });
-};
-
-/**
- * The rows that match a filter on several columns, in hyparquet's filter shape:
- *
- * ```ts
- * await readFilter(parquet, { prefecture: "茨城県", population: { $gte: 10000 } });
- * await readFilter(parquet, { $or: [{ code: { $in: ["08220", "08201"] } }, { name: { $prefix: "つくば" } }] });
- * ```
- *
- * Each column's condition is a value (=, or IS NULL for null) or operators that must all hold:
- * $eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, $prefix (LIKE 'xxx%') and $not. Null matches an
- * equality with null alone, as in SQL. Reads only the row groups whose min/max can match, and
- * for the equalities at the top level, when more than one row group is left, leaves out those
- * whose bloom filter holds none of the values. Columns are found as readRows finds them. Returns
- * the columns given (all by default); the filter's columns are read to test the rows either way
- */
-export const readFilter = async <T = Record<string, unknown>>(
-  parquet: ParquetFile,
-  filter: Filter,
-  columns?: string[],
-): Promise<T[]> => {
-  const tree = parseFilter(filter);
-  const names = [...new Set(columnsOf(tree))];
-  const where = new Map(names.map((name) => [name, placed(parquet, name)]));
-  const stats = new Map(
-    names.flatMap((name) => {
-      const physical = where.get(name)!.physical;
-      return physical === undefined
-        ? []
-        : [[name, groupStats(parquet.metadata, physical)] as const];
-    }),
-  );
-  const leafMay = (leaf: Leaf, group: number) => {
-    const at = where.get(leaf.column)!;
-    // A column added after the file was written holds the same value in every row
-    if (at.physical === undefined) return matchesLeaf(at.fill(), leaf.condition);
-    const s = stats.get(leaf.column)![group];
-    return !s || mayHoldLeaf(leaf.condition, s.min, s.max);
-  };
-  const starts = parquet.metadata.row_groups.reduce<number[]>(
-    (s, g) => [...s, s.at(-1)! + Number(g.num_rows)],
-    [0],
-  );
-  const kept: Group[] = parquet.metadata.row_groups.flatMap((_, i) =>
-    mayHoldNode(tree, i, leafMay)
-      ? [{ index: i, rowStart: starts[i]!, rowEnd: starts[i + 1]! }]
-      : [],
-  );
-  const groups = await equalities(tree).reduce<Promise<Group[]>>(
-    async (prev, { column, values }) => {
-      const left = await prev;
-      const physical = where.get(column)!.physical;
-      return left.length > 1 && physical !== undefined
-        ? bloomFiltered(parquet, physical, values, left)
-        : left;
-    },
-    Promise.resolve(kept),
-  );
-  const wanted = columns && [...new Set([...names, ...columns])];
-  const rows = await Promise.all(
-    merged(groups).map((r) =>
-      readRows<Record<string, unknown>>(parquet, { ...r, ...(wanted ? { columns: wanted } : {}) }),
-    ),
-  );
-  const matched = rows.flat().filter((row) => matchesNode(row, tree));
-  return (
-    columns
-      ? matched.map((row) =>
-          Object.fromEntries(columns.flatMap((c) => (c in row ? [[c, row[c]]] : []))),
-        )
-      : matched
-  ) as T[];
 };

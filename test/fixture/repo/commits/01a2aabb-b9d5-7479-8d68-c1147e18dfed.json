@@ -1,0 +1,399 @@
+{
+  "$schema": "https://fdl.queria.io/profiles/2/datapackage.json",
+  "name": "lake",
+  "fdl:id": "01a2aabb-a98b-70a8-b2e5-e80ac623b508",
+  "resources": [
+    {
+      "name": "geo.town",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "string",
+            "fdl:type": "string",
+            "name": "local_government_code",
+            "fdl:id": 1
+          },
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "n",
+            "fdl:id": 2
+          },
+          {
+            "type": "string",
+            "fdl:type": "string",
+            "name": "name",
+            "fdl:id": 3
+          }
+        ]
+      },
+      "fdl:lastColumnId": 3,
+      "fdl:files": [
+        {
+          "path": "tables/geo/town/ducklake-01a2aabb-ab9c-7110-b90c-d39911e67188.parquet",
+          "bytes": 20713,
+          "rows": 10000,
+          "lower": {
+            "1": "000000",
+            "2": "0",
+            "3": "town 0"
+          },
+          "upper": {
+            "1": "000009",
+            "2": "9999",
+            "3": "town 9999"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 0,
+            "3": 0
+          },
+          "hash": "sha256:98de9c0982db074d08e4714803b095efa87e4927f4202dfe974f98664e95cf02"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/00d3a1a0b45d72f529530dfa0d37a52eeb5e4744a2c97ff89f648fa5fae98d9e.json",
+        "bytes": 2748,
+        "hash": "sha256:00d3a1a0b45d72f529530dfa0d37a52eeb5e4744a2c97ff89f648fa5fae98d9e"
+      }
+    },
+    {
+      "name": "main.empty",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "x",
+            "fdl:id": 1
+          }
+        ]
+      },
+      "fdl:lastColumnId": 1,
+      "fdl:files": [],
+      "fdl:profile": {
+        "path": "profiles/86c27bf50d22da945ec93d36979aea73783743d508de2fe3d41aaae12f6b3103.json",
+        "bytes": 198,
+        "hash": "sha256:86c27bf50d22da945ec93d36979aea73783743d508de2fe3d41aaae12f6b3103"
+      }
+    },
+    {
+      "name": "main.gone",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "i",
+            "fdl:id": 1
+          }
+        ]
+      },
+      "fdl:lastColumnId": 1,
+      "fdl:files": [
+        {
+          "path": "tables/main/gone/ducklake-01a2aabb-abe7-74ef-a34a-9fb9f185e593.parquet",
+          "bytes": 271,
+          "rows": 10,
+          "lower": {
+            "1": "0"
+          },
+          "upper": {
+            "1": "9"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "deletes": {
+            "path": "tables/main/gone/ducklake-01a2aabb-b3b4-78d4-b5a0-3c56686d0745-delete.parquet",
+            "bytes": 736,
+            "rows": 3,
+            "hash": "sha256:7ef878cb43c9583113472e612db8e4c751ffea944d4f4fbaa36697da49752da8"
+          },
+          "hash": "sha256:6b3354f2e94fe55ec650a45d8a0a01ccfd7ae1f2d0f6167db5f919b851327a09"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/9a378b5d39681f6c8963f3941c50a8544fd335677d4b4fb5cb147ef4d29f7ffb.json",
+        "bytes": 667,
+        "hash": "sha256:9a378b5d39681f6c8963f3941c50a8544fd335677d4b4fb5cb147ef4d29f7ffb"
+      }
+    },
+    {
+      "name": "main.nested",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "id",
+            "fdl:id": 1
+          },
+          {
+            "fdl:type": "struct",
+            "fdl:fields": [
+              {
+                "fdl:type": "int",
+                "fdl:id": 3,
+                "name": "a2"
+              },
+              {
+                "fdl:type": "string",
+                "fdl:id": 4,
+                "name": "b"
+              },
+              {
+                "fdl:type": "int",
+                "fdl:id": 12,
+                "name": "c"
+              }
+            ],
+            "type": "object",
+            "name": "s",
+            "fdl:id": 2
+          },
+          {
+            "fdl:type": "list",
+            "fdl:element": {
+              "fdl:type": "struct",
+              "fdl:fields": [
+                {
+                  "fdl:type": "int",
+                  "fdl:id": 7,
+                  "name": "p2"
+                }
+              ],
+              "fdl:id": 6
+            },
+            "type": "array",
+            "name": "l",
+            "fdl:id": 5
+          },
+          {
+            "fdl:type": "map",
+            "fdl:key": {
+              "fdl:type": "string",
+              "fdl:id": 9
+            },
+            "fdl:value": {
+              "fdl:type": "struct",
+              "fdl:fields": [
+                {
+                  "fdl:type": "int",
+                  "fdl:id": 11,
+                  "name": "q2"
+                }
+              ],
+              "fdl:id": 10
+            },
+            "type": "object",
+            "name": "m",
+            "fdl:id": 8
+          }
+        ]
+      },
+      "fdl:lastColumnId": 12,
+      "fdl:files": [
+        {
+          "path": "tables/main/nested/ducklake-01a2aabb-ad09-7db8-95f8-4dbdbf28bb8b.parquet",
+          "bytes": 928,
+          "rows": 1,
+          "lower": {
+            "1": "1"
+          },
+          "upper": {
+            "1": "1"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "hash": "sha256:bcae80ddb960c1fe07792ca02525671f6ded732b2b14bdba2cdd38e3a9ca9d37"
+        },
+        {
+          "path": "tables/main/nested/ducklake-01a2aabb-b597-7a6c-a4bf-ce177d9d7f98.parquet",
+          "bytes": 1052,
+          "rows": 1,
+          "lower": {
+            "1": "2"
+          },
+          "upper": {
+            "1": "2"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "hash": "sha256:8e957978d6ad40ceee3466d2b2de753ac4450bbb9bc12832231dd852ac792e52"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/a8270c49aef34d888ff5165f48cacc16c1074131bf663b5516c9c0b62c562d78.json",
+        "bytes": 481,
+        "hash": "sha256:a8270c49aef34d888ff5165f48cacc16c1074131bf663b5516c9c0b62c562d78"
+      }
+    },
+    {
+      "name": "main.renamed",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "b",
+            "fdl:id": 1
+          },
+          {
+            "type": "string",
+            "fdl:type": "string",
+            "name": "c",
+            "fdl:id": 2
+          }
+        ]
+      },
+      "fdl:lastColumnId": 2,
+      "fdl:files": [
+        {
+          "path": "tables/main/renamed/ducklake-01a2aabb-ac34-7572-8de0-5544f8f48abe.parquet",
+          "bytes": 271,
+          "rows": 10,
+          "lower": {
+            "1": "0"
+          },
+          "upper": {
+            "1": "9"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "hash": "sha256:ba5a33bed3bf8b9429f2ba8afa2e264567619044f777d8143d463e477b8463bd"
+        },
+        {
+          "path": "tables/main/renamed/ducklake-01a2aabb-b3f9-7f1f-912b-33356473da99.parquet",
+          "bytes": 242,
+          "rows": 3,
+          "lower": {
+            "1": "10"
+          },
+          "upper": {
+            "1": "12"
+          },
+          "nulls": {
+            "1": 0
+          },
+          "deletes": {
+            "path": "tables/main/renamed/ducklake-01a2aabb-b44d-70ca-b4d2-86f81c2067c7-delete.parquet",
+            "bytes": 728,
+            "rows": 1,
+            "hash": "sha256:555f9a0feb07e59ba85a6382b0552765fe83139ea771e50624855be92f745fac"
+          },
+          "hash": "sha256:6eed9dbfee04c34ff91b35c25a56f5ed7bfc026683c47c83ef9a940166a542f8"
+        },
+        {
+          "path": "tables/main/renamed/ducklake-01a2aabb-b44d-7d1a-8cff-9367965872c7.parquet",
+          "bytes": 522,
+          "rows": 1,
+          "lower": {
+            "1": "12",
+            "2": "x"
+          },
+          "upper": {
+            "1": "12",
+            "2": "x"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 0
+          },
+          "hash": "sha256:1ede81f2a5258e6b9d546e8f1987f14b495415ed0297ffacce3614cf69a812a4"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/d79e2fdeb8221d73cab37b3320dbcf6a369f1cbe58a64a505d741a33f7a4504d.json",
+        "bytes": 1328,
+        "hash": "sha256:d79e2fdeb8221d73cab37b3320dbcf6a369f1cbe58a64a505d741a33f7a4504d"
+      }
+    },
+    {
+      "name": "main.widened",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "a",
+            "fdl:id": 1
+          },
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "u",
+            "fdl:id": 2
+          }
+        ]
+      },
+      "fdl:lastColumnId": 2,
+      "fdl:files": [
+        {
+          "path": "tables/main/widened/ducklake-01a2aabb-ac89-7be9-91ba-6a3343747f8f.parquet",
+          "bytes": 313,
+          "rows": 1,
+          "lower": {
+            "1": "1",
+            "2": "4294967295"
+          },
+          "upper": {
+            "1": "1",
+            "2": "4294967295"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 0
+          },
+          "hash": "sha256:c3745a19354c19c54cb5c0d6b8cd2d73afd8b339c8fc03b89dfc0628540b7a68"
+        },
+        {
+          "path": "tables/main/widened/ducklake-01a2aabb-b49b-78f7-9540-3202fc41848a.parquet",
+          "bytes": 333,
+          "rows": 1,
+          "lower": {
+            "1": "2",
+            "2": "3"
+          },
+          "upper": {
+            "1": "2",
+            "2": "3"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 0
+          },
+          "hash": "sha256:d0e8fe439b939463f4502d5b619cc1370b826e7660d26dd4cdcf20a0740e608b"
+        }
+      ],
+      "fdl:profile": {
+        "path": "profiles/bdaaebe028e71b196c742253b11c68742e662afec1267ce869a0338ee7fe9f6c.json",
+        "bytes": 733,
+        "hash": "sha256:bdaaebe028e71b196c742253b11c68742e662afec1267ce869a0338ee7fe9f6c"
+      }
+    }
+  ],
+  "fdl:parent": "01a2aabb-b258-7595-afda-163a1d067910",
+  "fdl:author": {
+    "name": "test"
+  },
+  "fdl:message": "Second",
+  "fdl:gitHead": "88a81a0071a222f2bbca415dc1ccdceb7d692735",
+  "fdl:commit": "01a2aabb-b9d5-7479-8d68-c1147e18dfed",
+  "created": "2026-12-25T01:05:59Z"
+}

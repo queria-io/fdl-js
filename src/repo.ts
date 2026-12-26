@@ -128,6 +128,21 @@ const asked = (rev: string): ((version: number[]) => boolean) => {
   return (v) => v[0] === from[0] && compare(v, from) >= 0;
 };
 
+/**
+ * The error for a file that a dataset of FDL v2 has. Where fdl.json is there instead, it says which
+ * version of this package reads the dataset. Where both are there, the dataset moved to v2 in place
+ */
+const missing = async (store: Store, key: string): Promise<Error> => {
+  const [v1, v2] = await Promise.all(
+    ["fdl.json", LIST].map((k) => store.text(k).catch(() => null)),
+  );
+  return v1 === null || v2 !== null
+    ? new NotFoundError(key)
+    : new FdlError(
+        "this dataset is published with FDL v1 (fdl.json), which version 0.32 of this package reads: npm install @queria-io/fdl@0.32",
+      );
+};
+
 const readList = async (store: Store): Promise<Listed[] | null> => {
   const text = await store.text(LIST);
   if (text === null) return null;
@@ -150,7 +165,7 @@ const isLive = (v: Listed) => v["fdl:withdrawn"] === undefined && v["fdl:expired
 const resolve = async (store: Store, rev: string): Promise<Listed> => {
   const wanted = asked(rev);
   const list = await readList(store);
-  if (!list) throw new NotFoundError(LIST);
+  if (!list) throw await missing(store, LIST);
   const found = list
     .flatMap((v) => {
       const n = numbers(v["fdl:version"]);
@@ -165,7 +180,7 @@ const resolve = async (store: Store, rev: string): Promise<Listed> => {
 
 const readManifest = async (store: Store, key: string, commit: string): Promise<Manifest> => {
   const text = await store.text(key);
-  if (text === null) throw new NotFoundError(key);
+  if (text === null) throw await missing(store, key);
   const manifest = JSON.parse(text) as Manifest;
   // Withdrawing a version replaces its manifest with a record of the reason
   if (manifest["fdl:withdrawn"] !== undefined)

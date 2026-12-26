@@ -2,7 +2,14 @@
 
 Read datasets published with [FDL](https://github.com/queria-io/fdl) v2 from JavaScript, without a query engine: find a version, list the data files of its tables from the commit manifest, and read the Parquet files by range with [hyparquet](https://github.com/hyparam/hyparquet). It runs in Cloudflare Workers, browsers and Node, and never writes.
 
-Datasets published with FDL v1 (`fdl.json`, `refs/` and `versions/`) are read by version 0.32 of this package.
+The version of this package to install depends on the FDL that published the dataset. Look at the file at the dataset's root:
+
+| Dataset | File at the root | Install |
+| --- | --- | --- |
+| FDL v2 | `datapackage.json` | `@queria-io/fdl` |
+| FDL v1 (`fdl-cli` 0.x) | `fdl.json` | `@queria-io/fdl@0.32` |
+
+With a dataset of FDL v1, this version throws an `FdlError` that says so.
 
 ## Install
 

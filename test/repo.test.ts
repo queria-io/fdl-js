@@ -82,6 +82,17 @@ describe("open", () => {
     );
   });
 
+  it("names the version of the package that reads a dataset of FDL v1", async () => {
+    const withV1 = (hidden: RegExp): Store => ({
+      ...store,
+      text: async (key) => (key === "fdl.json" ? "{}" : hidden.test(key) ? null : store.text(key)),
+    });
+    const id = "019b76da-a800-7000-8000-000000000001";
+    for (const rev of ["latest", "^1", id])
+      await expect(open(withV1(/./), rev)).rejects.toThrow("@queria-io/fdl@0.32");
+    await expect(open(withV1(/^$/), id)).rejects.toThrow(NotFoundError);
+  });
+
   it("refuses a version whose data was deleted, by number and by commit", async () => {
     const { commit } = await open(store, "2.0.0");
     const expired = marked("2.0.0", { "fdl:expired": "2026-12-25T00:00:00Z" });

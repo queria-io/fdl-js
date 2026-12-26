@@ -46,6 +46,15 @@ describe("readTable", () => {
     expect(await readTable(store, version, "main.empty")).toEqual([]);
   });
 
+  it("leaves out a column the table lacks, and refuses when it lacks them all", async () => {
+    const version = await open(store);
+    const read = (columns: string[], where?: ["n", number]) =>
+      readTable(store, version, "geo.town", { columns, ...(where ? { where } : {}) });
+    expect(await read(["name", "added_later"], ["n", 1])).toEqual([{ n: 1n, name: "town 1" }]);
+    await expect(read(["nmae"])).rejects.toThrow("no column nmae in geo.town");
+    await expect(read(["nmae", "added_later"], ["n", 1])).rejects.toThrow(FdlError);
+  });
+
   it("refuses a table the version lacks", async () => {
     await expect(readTable(store, await open(store), "main.nope")).rejects.toThrow(FdlError);
   });

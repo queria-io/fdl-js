@@ -32,7 +32,7 @@ const rows = await readTable(store, version, "main.town", {
 });
 ```
 
-`readTable` reads a table across all its data files. Without `where` it reads every row, and without `columns` every column. The column in `where` is always returned. `rowCount(version, "main.town")` and `tableNames(version)` read nothing more than the manifest that `open` read.
+`readTable` reads a table across all its data files. Without `where` it reads every row, and without `columns` every column. A column that the table lacks is left out, so a program can ask for one that a later version adds, but `readTable` throws when the table has none of the columns. The column in `where` is always returned. `rowCount(version, "main.town")` and `tableNames(version)` read nothing more than the manifest that `open` read.
 
 ## Versions
 

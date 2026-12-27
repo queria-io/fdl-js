@@ -9,6 +9,7 @@ import {
   parquetReadObjects,
 } from "hyparquet";
 import { hashParquetValue, readBloomFilter, sbbfContains } from "hyparquet/src/bloom.js";
+import { exactDecimals } from "./decimal.js";
 import { type Column, type DataFile, FdlError } from "./repo.js";
 import type { Store } from "./store.js";
 
@@ -510,21 +511,35 @@ const bloomFiltered = async (
  * Reads the rows given (all of them by default), the columns given (all by default), leaving out
  * deleted rows. With the table's columns, columns are found by field_id, so a renamed column is
  * read under its new name, a dropped one is left out, and one added after the file was written
- * holds null. Without them, columns the file lacks are left out
+ * holds null. Without them, columns the file lacks are left out. Set decimalAsString to return
+ * decimal values as exact fixed-point strings, including in nested fields.
  */
 export const readRows = async <T = Record<string, unknown>>(
   { file, metadata, columns: table, deleted }: ParquetFile,
-  { columns, ...range }: Partial<RowRange> & { columns?: string[] } = {},
+  {
+    columns,
+    decimalAsString,
+    ...range
+  }: Partial<RowRange> & { columns?: string[]; decimalAsString?: boolean } = {},
 ): Promise<T[]> => {
   const start = range.rowStart ?? 0;
-  const keep = <R>(rows: R[]) => (deleted ? rows.filter((_, i) => !deleted.has(start + i)) : rows);
+  const exact = decimalAsString ? exactDecimals(metadata) : undefined;
+  const input = {
+    file,
+    metadata,
+    compressors,
+    ...range,
+    ...(exact ? { metadata: exact.metadata, utf8: false } : {}),
+  };
+  const keep = <R>(rows: R[]) => {
+    const kept = deleted ? rows.filter((_, i) => !deleted.has(start + i)) : rows;
+    if (exact?.convert) kept.forEach(exact.convert);
+    return kept;
+  };
   if (!table) {
     const names = new Set(metadata.schema.slice(1).map((s) => s.name));
     const rows = await parquetReadObjects({
-      file,
-      metadata,
-      compressors,
-      ...range,
+      ...input,
       // Columns the file lacks are left out, so a reader can ask for a column added later
       ...(columns ? { columns: columns.filter((c) => names.has(c)) } : {}),
     });
@@ -535,7 +550,7 @@ export const readRows = async <T = Record<string, unknown>>(
   const physical = wanted.flatMap((c) => (c.physical === undefined ? [] : [c.physical]));
   const rows =
     physical.length > 0
-      ? await parquetReadObjects({ file, metadata, compressors, ...range, columns: physical })
+      ? await parquetReadObjects({ ...input, columns: physical })
       : Array.from(
           {
             length: Math.max(

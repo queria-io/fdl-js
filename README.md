@@ -89,6 +89,12 @@ Strings compare in code point order, as Parquet's statistics do, and null matche
 
 Rows are read as Iceberg readers return them. Deleted rows are left out. Columns are found by the ID the manifest gives them, which is the Parquet `field_id`, so a renamed column is read under its new name, a dropped one is left out, and one added after a file was written is null in that file's rows. Fields inside a `struct`, `list` or `map` are found the same way. Values are typed as hyparquet returns them, except that a `long` column is always a `bigint`.
 
+For exact decimals, pass `decimalAsString: true` to `readRows`. It returns each Parquet DECIMAL as a string with the scale stored in the file, including decimals inside structs, lists and maps. For example, `90071992547409.93` stays `"90071992547409.93"` without passing through a JavaScript number. Nulls stay null. Other reads of the same file keep the default types.
+
+```ts
+await readRows(parquet, { columns: ["amount"], decimalAsString: true });
+```
+
 ## Stores
 
 A store is where the dataset's root is. Keys are paths under it (`datapackage.json`, `commits/<ID>.json`, `tables/...`).

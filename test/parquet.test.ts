@@ -312,3 +312,73 @@ describe("conditions", () => {
       );
   });
 });
+
+describe("decimalAsString", () => {
+  const dir = fileStore(new URL("./fixture/", import.meta.url).pathname);
+  const file = async () => {
+    const key = "decimal.parquet";
+    const bytes = await dir.size(key);
+    if (!bytes) throw new Error("missing decimal fixture");
+    return { key, bytes, rows: 3 };
+  };
+
+  it("keeps the scale and sign of integer and byte decimals without changing other reads", async () => {
+    const parquet = await openParquet(dir, await file());
+    const [exact, ordinary] = await Promise.all([
+      readRows(parquet, { decimalAsString: true }),
+      readRows(parquet),
+    ]);
+    expect(exact).toEqual([
+      {
+        amount: "90071992547409.93",
+        tax: "-0.01",
+        balance: "-999999999999999999999999999999.99999999",
+        details: { amount: ["0.00", null, "1.20"] },
+        counts: { a: "10" },
+      },
+      { amount: null, tax: null, balance: null, details: undefined, counts: undefined },
+      {
+        amount: "-90071992547409.93",
+        tax: "0.10",
+        balance: "0.00000001",
+        details: { amount: ["-0.01"] },
+        counts: { b: "-12" },
+      },
+    ]);
+    expect(ordinary[0]?.amount).toBeTypeOf("number");
+    expect((await readRows(parquet))[0]?.amount).toEqual(ordinary[0]?.amount);
+  });
+
+  it("converts physical decimals inside a slice before applying field names", async () => {
+    const parquet = await openParquet(dir, {
+      ...(await file()),
+      columns: [
+        { id: 0, name: "cost", type: "decimal(18,2)" },
+        { id: 1, name: "tax", type: "decimal(9,2)" },
+        {
+          id: 3,
+          name: "details",
+          type: "struct",
+          children: [
+            {
+              id: 4,
+              name: "values",
+              type: "list",
+              children: [{ id: 5, name: "element", type: "decimal(9,2)" }],
+            },
+          ],
+        },
+        { id: 9, name: "added", type: "decimal(9,2)" },
+      ],
+    });
+    parquet.deleted = new Set([1]);
+    expect(
+      await readRows(parquet, {
+        decimalAsString: true,
+        rowStart: 1,
+        rowEnd: 3,
+        columns: ["cost", "details", "added"],
+      }),
+    ).toEqual([{ cost: "-90071992547409.93", details: { values: ["-0.01"] }, added: null }]);
+  });
+});

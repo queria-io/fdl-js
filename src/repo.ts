@@ -10,8 +10,8 @@ export class ExpiredError extends FdlError {}
 /** The version list, the only file of a dataset that readers find versions in */
 const LIST = "datapackage.json";
 
-/** The profile of the commit manifests this reader knows */
-const PROFILE = /\/profiles\/2\/datapackage\.json$/;
+/** The schemas of the commit manifests this reader knows: FDL 2.0, and the previews before it */
+const SCHEMA = /\/(schemas\/v2\/manifest|profiles\/2\/datapackage)\.json$/;
 
 /** A column, or a field inside one, in a manifest */
 export type Field = {
@@ -37,20 +37,26 @@ export type FileEntry = {
   [k: string]: unknown;
 };
 
-/** A table, or a document, which has a path and no data files */
+/**
+ * A table, or a document, which has a path and no data files. A table has the paths of its data files
+ * only where any Parquet reader can read them as they are, so find them with tableFiles
+ */
 export type Resource = {
   name: string;
-  path?: string;
+  path?: string | string[];
   schema?: { fields: Field[] };
   "fdl:files"?: FileEntry[];
   [k: string]: unknown;
 };
 
-/** A commit manifest (commits/<ID>.json) */
+/** A commit manifest (datapackage-<ID>.json, or commits/<ID>.json before FDL 2.0) */
 export type Manifest = {
   $schema: string;
   name: string;
-  "fdl:id": string;
+  /** The dataset's ID */
+  id?: string;
+  /** The dataset's ID before FDL 2.0 */
+  "fdl:id"?: string;
   "fdl:commit": string;
   created: string;
   resources: Resource[];
@@ -178,14 +184,23 @@ const resolve = async (store: Store, rev: string): Promise<Listed> => {
   return checkLive(version);
 };
 
-const readManifest = async (store: Store, key: string, commit: string): Promise<Manifest> => {
+/** Reads a manifest at key, or at another place where it may be instead */
+const readManifest = async (
+  store: Store,
+  commit: string,
+  key: string,
+  other?: string,
+): Promise<Manifest> => {
   const text = await store.text(key);
-  if (text === null) throw await missing(store, key);
+  if (text === null) {
+    if (other !== undefined) return readManifest(store, commit, other);
+    throw await missing(store, key);
+  }
   const manifest = JSON.parse(text) as Manifest;
   // Withdrawing a version replaces its manifest with a record of the reason
   if (manifest["fdl:withdrawn"] !== undefined)
     throw new ExpiredError(`commit ${commit} is withdrawn: ${String(manifest["fdl:withdrawn"])}`);
-  if (!PROFILE.test(manifest.$schema))
+  if (!SCHEMA.test(manifest.$schema))
     throw new FdlError(`${key} follows ${manifest.$schema}, unknown to this reader`);
   if (manifest["fdl:commit"] !== commit)
     throw new FdlError(`${key} holds commit ${manifest["fdl:commit"]}`);
@@ -195,8 +210,25 @@ const readManifest = async (store: Store, key: string, commit: string): Promise<
 /** Reads the manifest of a version in the list */
 const readListed = async (store: Store, listed: Listed): Promise<Version> => {
   const commit = listed["fdl:commit"];
-  const manifest = await readManifest(store, keyOf(listed.path, LIST), commit);
+  const manifest = await readManifest(store, commit, keyOf(listed.path, LIST));
   return { commit, number: listed["fdl:version"], created: manifest.created, manifest };
+};
+
+/** Reads the manifest of a commit that is not in the list, from where FDL 2.0 or a preview puts it */
+const readUnlisted = async (store: Store, commit: string): Promise<Version> => {
+  const manifest = await readManifest(
+    store,
+    commit,
+    `datapackage-${commit}.json`,
+    `commits/${commit}.json`,
+  );
+  return { commit, created: manifest.created, manifest };
+};
+
+/** Reads a commit by its ID. It may be one that is pushed and not published */
+const openCommit = async (store: Store, commit: string): Promise<Version> => {
+  const listed = (await readList(store))?.find((v) => v["fdl:commit"] === commit);
+  return listed ? readListed(store, checkLive(listed)) : readUnlisted(store, commit);
 };
 
 /** The commit that rev names now. Throws ExpiredError when its data was deleted */
@@ -205,24 +237,8 @@ export const currentCommit = async (store: Store, rev: string): Promise<string> 
   const listed = (await readList(store))?.find((v) => v["fdl:commit"] === rev);
   // Only its manifest tells that a commit that is not published was withdrawn
   if (listed) checkLive(listed);
-  else await readManifest(store, `commits/${rev}.json`, rev);
+  else await readUnlisted(store, rev);
   return rev;
-};
-
-/** Reads a commit by its ID. It may be one that is pushed and not published */
-const openCommit = async (store: Store, commit: string): Promise<Version> => {
-  const [list, manifest] = await Promise.all([
-    readList(store),
-    readManifest(store, `commits/${commit}.json`, commit),
-  ]);
-  const listed = list?.find((v) => v["fdl:commit"] === commit);
-  if (listed) checkLive(listed);
-  return {
-    commit,
-    ...(listed ? { number: listed["fdl:version"] } : {}),
-    created: manifest.created,
-    manifest,
-  };
 };
 
 /**
@@ -232,12 +248,17 @@ const openCommit = async (store: Store, commit: string): Promise<Version> => {
 export const open = async (store: Store, rev = "latest"): Promise<Version> =>
   COMMIT_ID.test(rev) ? openCommit(store, rev) : readListed(store, await resolve(store, rev));
 
+/** The full name of a table. Before FDL 2.0, fdl add left out the schema of a table in main */
+const qualified = (table: string) => (table.includes(".") ? table : `main.${table}`);
+
 const tableOf = (version: Version, table: string): Resource | undefined =>
-  version.manifest.resources.find((r) => r.name === table && r["fdl:files"] !== undefined);
+  version.manifest.resources.find(
+    (r) => r["fdl:files"] !== undefined && qualified(r.name) === qualified(table),
+  );
 
 /** The names (schema.table) of the version's tables */
 export const tableNames = (version: Version): string[] =>
-  version.manifest.resources.flatMap((r) => (r["fdl:files"] ? [r.name] : []));
+  version.manifest.resources.flatMap((r) => (r["fdl:files"] ? [qualified(r.name)] : []));
 
 const childrenOf = (field: Field): Column[] => [
   ...(field["fdl:fields"] ?? []).map((f) => column(f, "")),

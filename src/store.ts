@@ -2,7 +2,7 @@
 
 /**
  * A read-only view of a dataset's root. Keys are the layout's paths relative
- * to the root (datapackage.json, commits/<ID>.json, tables/...)
+ * to the root (datapackage.json, datapackage-<ID>.json, tables/...)
  */
 export type Store = {
   /**
@@ -63,11 +63,11 @@ export type HttpOptions = {
 
 /**
  * Whether a cache can keep the object at key for good, as it can data files. The version list changes
- * with each version. What describes one version (its manifest and Iceberg metadata) is replaced or
- * deleted when the version is withdrawn, so a cache keeps it for a minute at most
+ * with each version. What describes one version (its manifest and Iceberg metadata) may be replaced or
+ * deleted along with the version's data, so a cache keeps it for a minute at most
  */
 export const isImmutable = (key: string): boolean =>
-  key !== "datapackage.json" && !/^(commits|catalog|rest)\//.test(key);
+  !/^(datapackage(-[^/]*)?\.json$|(commits|catalog|rest)\/)/.test(key);
 
 /** A dataset served over HTTP at root (ending in "/") */
 export const httpStore = (

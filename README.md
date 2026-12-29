@@ -47,7 +47,7 @@ const rows = await readTable(store, version, "main.town", {
 
 FDL raises the major number when a table or column is removed or a type changes, so a program that follows `"^2"` does not break when 3.0.0 is published.
 
-A `Version` has its `number`, `commit`, `created` and `manifest` (`commits/<ID>.json` as it is, with the descriptions of tables and columns). When the data of a version was deleted (`fdl expire` or `fdl withdraw`), `open` throws `ExpiredError`. A range leaves such versions out while another one matches.
+A `Version` has its `number`, `commit`, `created` and `manifest` (the commit manifest as it is, with the descriptions of tables and columns). The manifests of FDL 2.0 (`datapackage-<ID>.json`) and of the previews before it (`commits/<ID>.json`) are both read, also side by side in one dataset. The functions here take either, but the names of some properties differ between the two. When the data of a version was deleted (the version list marks it expired or withdrawn), `open` throws `ExpiredError`. A range leaves such versions out while another one matches.
 
 ## Following a version
 
@@ -97,7 +97,7 @@ await readRows(parquet, { columns: ["amount"], decimalAsString: true });
 
 ## Stores
 
-A store is where the dataset's root is. Keys are paths under it (`datapackage.json`, `commits/<ID>.json`, `tables/...`).
+A store is where the dataset's root is. Keys are paths under it (`datapackage.json`, `datapackage-<ID>.json`, `tables/...`).
 
 | Store | Reads from |
 | --- | --- |
@@ -105,7 +105,7 @@ A store is where the dataset's root is. Keys are paths under it (`datapackage.js
 | `r2Store(bucket, prefix)` | An R2 binding in Workers |
 | `fileStore(dir)` from `@queria-io/fdl/node` | A local folder |
 
-Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines. `isImmutable(key)` tells a caching store which objects it can keep for good: all but the version list and what describes one version (`commits/`, `catalog/`, `rest/`). `fdl withdraw` replaces a manifest with the reason, so keep those for a minute at most, or readers get a 404 for the deleted data instead of `ExpiredError`.
+Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines. `isImmutable(key)` tells a caching store which objects it can keep for good: all but the version list and what describes one version (`datapackage-<ID>.json`, `commits/`, `catalog/`, `rest/`). Those may be replaced or deleted along with the data of a version, so keep them for a minute at most, or readers get a 404 for the deleted data instead of `ExpiredError`.
 
 ## Caching footers
 

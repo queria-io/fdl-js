@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { fileStore } from "../src/node.js";
 import { ExpiredError, FdlError, open, tableFiles, tableNames } from "../src/repo.js";
-import { NotFoundError, type Store } from "../src/store.js";
+import { isImmutable, NotFoundError, type Store } from "../src/store.js";
+import { readTable, rowCount } from "../src/table.js";
 
 // The fixture (test/make-fixture.sh) has versions 1.0.0, 2.0.0 and 2.0.1
 const store = fileStore(new URL("./fixture/repo/", import.meta.url).pathname);
@@ -126,6 +127,111 @@ describe("open", () => {
   });
 });
 
+/**
+ * The fixture as FDL 2.0 publishes it, for the versions given: each manifest at the root, under its
+ * schema, with path on the tables that have no delete file. The others stay as the previews wrote them
+ */
+const republished = (...versions: string[]): Store => {
+  const toList = (list: any) => ({
+    ...list,
+    $schema: "https://fdl.queria.io/schemas/v2/catalog.json",
+    id: "01a2aabb-a98b-70a8-b2e5-e80ac623b508",
+    resources: list.resources.map((v: Json) =>
+      versions.includes(v["fdl:version"] as string)
+        ? { ...v, path: `datapackage-${v["fdl:commit"]}.json`, mediatype: "application/json" }
+        : v,
+    ),
+  });
+  const toManifest = ({ "fdl:id": id, ...manifest }: any) => ({
+    ...manifest,
+    $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
+    id,
+    resources: manifest.resources.map((r: any) =>
+      r["fdl:files"].some((f: Json) => f["deletes"])
+        ? r
+        : { ...r, path: r["fdl:files"].map((f: Json) => f["path"]) },
+    ),
+  });
+  const moved = async () => {
+    const list = JSON.parse((await store.text("datapackage.json"))!);
+    return list.resources
+      .filter((v: Json) => versions.includes(v["fdl:version"] as string))
+      .map((v: Json) => v["fdl:commit"]);
+  };
+  return {
+    ...store,
+    text: async (key) => {
+      const root = /^datapackage-(.+)\.json$/.exec(key)?.[1];
+      const commit = root ?? /^commits\/(.+)\.json$/.exec(key)?.[1];
+      if (commit !== undefined && (await moved()).includes(commit) !== (root !== undefined))
+        return null;
+      const text = await store.text(root ? `commits/${root}.json` : key);
+      if (text === null) return null;
+      return key === "datapackage.json"
+        ? JSON.stringify(toList(JSON.parse(text)))
+        : root
+          ? JSON.stringify(toManifest(JSON.parse(text)))
+          : text;
+    },
+  };
+};
+
+describe("the manifests of FDL 2.0", () => {
+  const all = ["1.0.0", "2.0.0", "2.0.1"];
+
+  it("reads the same tables as from the manifests of the previews", async () => {
+    const now = republished(...all);
+    const [before, after] = await Promise.all([open(store), open(now)]);
+    expect(after.manifest.$schema).toBe("https://fdl.queria.io/schemas/v2/manifest.json");
+    expect(after.manifest.id).toBe(before.manifest["fdl:id"]);
+    expect(tableNames(after)).toEqual(tableNames(before));
+    for (const table of tableNames(before)) {
+      expect(tableFiles(after, table)).toEqual(tableFiles(before, table));
+      expect(rowCount(after, table)).toBe(rowCount(before, table));
+      expect(await readTable(now, after, table)).toEqual(await readTable(store, before, table));
+    }
+  });
+
+  it("follows the path in the list where versions of both are in one dataset", async () => {
+    const s = republished("2.0.1");
+    for (const rev of all) {
+      const { commit, number } = await open(s, rev);
+      expect(number).toBe(rev);
+      expect(await numberOf(commit, s)).toBe(rev);
+    }
+  });
+
+  it("opens a commit that is not published from the root", async () => {
+    const { commit } = await open(store);
+    const s = republished(...all);
+    const unlisted = {
+      ...s,
+      text: async (k: string) => (k === "datapackage.json" ? null : s.text(k)),
+    };
+    const version = await open(unlisted, commit);
+    expect([version.commit, version.number]).toEqual([commit, undefined]);
+  });
+
+  it("leaves out a withdrawn version whose entry has only its path and reason", async () => {
+    const s = marked("2.0.1", {
+      hash: undefined,
+      created: undefined,
+      "fdl:published": undefined,
+      "fdl:catalog": undefined,
+      "fdl:withdrawn": "published by mistake",
+    });
+    expect(await numberOf("latest", s)).toBe("2.0.0");
+    await expect(open(s, "2.0.1")).rejects.toThrow(ExpiredError);
+  });
+
+  it("does not let a cache keep a manifest for good", () => {
+    const id = "01a2aabb-bf2e-73e4-93a0-800eebcb6af8";
+    for (const key of ["datapackage.json", `datapackage-${id}.json`, `commits/${id}.json`])
+      expect(isImmutable(key)).toBe(false);
+    for (const key of ["tables/main/t/f.parquet", "assets/x"]) expect(isImmutable(key)).toBe(true);
+  });
+});
+
 describe("tableFiles", () => {
   it("lists the tables, without the documents", async () => {
     const version = await open(store);
@@ -139,6 +245,15 @@ describe("tableFiles", () => {
       "main.widened",
     ]);
     expect(tableFiles(version, "README.md")).toBeUndefined();
+  });
+
+  it("finds a table in main by either name, whichever one the manifest has", async () => {
+    const version = await open(store);
+    const files = tableFiles(version, "main.renamed");
+    version.manifest.resources.find((r) => r.name === "main.renamed")!.name = "renamed";
+    expect(tableNames(version)).toContain("main.renamed");
+    expect(tableFiles(version, "main.renamed")).toEqual(files);
+    expect(tableFiles(version, "renamed")).toEqual(files);
   });
 
   it("returns undefined for a missing table and [] for an empty one", async () => {

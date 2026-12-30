@@ -1,6 +1,8 @@
 # @queria-io/fdl
 
-Read datasets published with [FDL](https://github.com/queria-io/fdl) v2 from JavaScript, without a query engine: find a version, load its static Iceberg REST catalog, resolve the current schema, manifests and position deletes with [Icebird](https://github.com/hyparam/icebird), and read the Parquet files by range with [hyparquet](https://github.com/hyparam/hyparquet). It runs in Cloudflare Workers, browsers and Node, and never writes.
+Read datasets published with [FDL](https://github.com/queria-io/fdl) v2 from JavaScript, without a query engine: find a version, load its static Iceberg REST catalog, resolve the current schema, manifests and position deletes with [Icebird](https://github.com/hyparam/icebird), and read the Parquet files by range with [hyparquet](https://github.com/hyparam/hyparquet). It runs in Cloudflare Workers, browsers and Node.
+
+Use DuckLake to create and update data. The FDL CLI packages tables and descriptions, freezes their contents with `fdl commit`, uploads them with `fdl push`, and publishes a version with `fdl publish`. FDL JS is read-only. It cannot insert, update or delete rows, change schemas, create commits or publish versions. Local footer caches do not modify the dataset.
 
 The version of this package to install depends on the FDL that published the dataset. Look at the file at the dataset's root:
 

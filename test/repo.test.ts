@@ -262,6 +262,16 @@ describe("tableFiles", () => {
     expect(tableFiles(version, "main.empty")).toEqual([]);
   });
 
+  it("knows a table by its type, and refuses to list files that the manifest leaves out", async () => {
+    const version = await open(store);
+    const resources = version.manifest.resources.map((r) =>
+      r.name === "geo.town" ? { name: r.name, schema: r.schema, type: "table" } : r,
+    );
+    const bare = { ...version, manifest: { ...version.manifest, resources } };
+    expect(tableNames(bare)).toEqual(tableNames(version));
+    expect(() => tableFiles(bare, "geo.town")).toThrow(/does not list the files of geo.town/);
+  });
+
   it("gives each data file its delete file and the table's columns", async () => {
     const version = await open(store);
     const [gone] = tableFiles(version, "main.gone")!;

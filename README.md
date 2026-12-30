@@ -66,7 +66,7 @@ When that read finds that the held version was withdrawn or expired and no other
 
 ## Reading files
 
-`readTable` opens the files each time. To keep them open, list them with `tableFiles` and open them with `openParquet`:
+`readTable` opens the files each time. To keep them open, list them with `tableFiles` (it throws when the manifest does not list the files of the table) and open them with `openParquet`:
 
 ```ts
 import { openParquet, readRows, readWhere, tableFiles } from "@queria-io/fdl";

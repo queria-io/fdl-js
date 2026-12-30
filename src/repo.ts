@@ -38,11 +38,13 @@ export type FileEntry = {
 };
 
 /**
- * A table, or a document, which has a path and no data files. A table has the paths of its data files
- * only where any Parquet reader can read them as they are, so find them with tableFiles
+ * A table (type "table"), or a document, which has a path and no data files. A table has the paths
+ * of its data files only where any Parquet reader can read them as they are, so find them with
+ * tableFiles. A manifest may leave out fdl:files, and before FDL 2.0 a table had no type
  */
 export type Resource = {
   name: string;
+  type?: string;
   path?: string | string[];
   schema?: { fields: Field[] };
   "fdl:files"?: FileEntry[];
@@ -251,14 +253,14 @@ export const open = async (store: Store, rev = "latest"): Promise<Version> =>
 /** The full name of a table. Before FDL 2.0, fdl add left out the schema of a table in main */
 const qualified = (table: string) => (table.includes(".") ? table : `main.${table}`);
 
+const isTable = (r: Resource) => r.type === "table" || r["fdl:files"] !== undefined;
+
 const tableOf = (version: Version, table: string): Resource | undefined =>
-  version.manifest.resources.find(
-    (r) => r["fdl:files"] !== undefined && qualified(r.name) === qualified(table),
-  );
+  version.manifest.resources.find((r) => isTable(r) && qualified(r.name) === qualified(table));
 
 /** The names (schema.table) of the version's tables */
 export const tableNames = (version: Version): string[] =>
-  version.manifest.resources.flatMap((r) => (r["fdl:files"] ? [qualified(r.name)] : []));
+  version.manifest.resources.flatMap((r) => (isTable(r) ? [qualified(r.name)] : []));
 
 const childrenOf = (field: Field): Column[] => [
   ...(field["fdl:fields"] ?? []).map((f) => column(f, "")),
@@ -280,18 +282,22 @@ const column = (field: Field, name: string): Column => {
 /**
  * The data files of a table (schema.table), or undefined when the version has no such table.
  * Each carries its delete file and the table's columns, so openParquet and readRows leave out
- * deleted rows and find renamed columns by field_id
+ * deleted rows and find renamed columns by field_id. Throws when the manifest does not list the
+ * table's files
  */
 export const tableFiles = (version: Version, table: string): DataFile[] | undefined => {
   const found = tableOf(version, table);
   if (!found) return undefined;
+  const files = found["fdl:files"];
+  if (!files)
+    throw new Error(`The manifest does not list the files of ${table}: read its Iceberg catalog`);
   const columns = (found.schema?.fields ?? []).map((f) => column(f, ""));
   const file = (f: { path: string; rows: number; bytes: number }) => ({
     key: keyOf(f.path, table),
     rows: f.rows,
     bytes: f.bytes,
   });
-  return (found["fdl:files"] ?? []).map((f) => ({
+  return files.map((f) => ({
     ...file(f),
     ...(f.deletes ? { deletes: file(f.deletes) } : {}),
     columns,

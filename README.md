@@ -34,6 +34,32 @@ const rows = await readTable(store, version, "main.town", {
 
 `readTable` reads a table across all its data files. Without `where` it reads every row, and without `columns` every column. A column that the table lacks is left out, so a program can ask for one that a later version adds, but `readTable` throws when the table has none of the columns. The column in `where` is always returned. `rowCount(version, "main.town")` and `tableNames(version)` read nothing more than the manifest that `open` read.
 
+### By column
+
+`readTableColumns` takes the same options as `readTable` and returns one array per column instead of one object per row. It is faster and takes less memory, so it suits charts and sums over many rows:
+
+```ts
+import { readTableColumns } from "@queria-io/fdl";
+
+const { rows, columns } = await readTableColumns(store, version, "main.town", {
+  columns: ["name", "population"],
+  longAsNumber: true,
+});
+const { values, valid } = columns.population; // Float64Array, and which rows have a value
+```
+
+| Column type | `values` |
+| --- | --- |
+| `int` | `Int32Array` |
+| `long` | `BigInt64Array`, or `Float64Array` with `longAsNumber: true` |
+| `float` | `Float32Array` |
+| `double`, `decimal` | `Float64Array` |
+| others, and `decimal` with `decimalAsString: true` | An array of the values that `readTable` returns |
+
+A typed array cannot hold null. When a column has nulls, `values` holds 0 in those rows and `valid` holds 0 for them and 1 for the others. Without nulls there is no `valid`. The other arrays hold null itself. `longAsNumber` throws on a value that a number cannot hold exactly.
+
+`readColumns(parquet, options)` does the same for one open file, and also takes `rowStart` and `rowEnd`, to show rows as they arrive.
+
 ## Versions
 
 `open` and `follow` take the version to read:
@@ -110,6 +136,8 @@ Each retries a failed request once. A store is three functions (`text`, `size`, 
 ## Caching footers
 
 Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet` or `readTable`. Entries are filed under the store's `id` (`httpStore`, `r2Store` and `fileStore` set one), so one cache can serve several datasets. Give a store of your own an `id` before it shares a cache.
+
+`open` reads the version list and the whole manifest, which can take longer than the data of a few columns. Open a version once and pass it to every read. Together with a footer cache, later reads then request nothing but data.
 
 ## Attaching in DuckDB
 

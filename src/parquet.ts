@@ -120,6 +120,8 @@ const readFooter = async (file: AsyncBuffer): Promise<ArrayBuffer> => {
  */
 export type FileColumn = {
   name: string;
+  /** The Iceberg type of the table's column */
+  type: string;
   physical: string | undefined;
   convert: (value: unknown) => unknown;
 };
@@ -227,6 +229,7 @@ const fileColumns = (metadata: FileMetaData, columns: Column[]): FileColumn[] =>
     const node = childFor(root, c);
     return {
       name: c.name,
+      type: c.type,
       physical: node?.name,
       convert: node ? converter(c, node) : (v) => v,
     };
@@ -279,7 +282,7 @@ export const openParquet = async (
 
 export type RowRange = { rowStart: number; rowEnd: number };
 /** A value to compare a column with. A Date compares with dates and timestamps */
-type Value = string | number | bigint | boolean | Date;
+export type Value = string | number | bigint | boolean | Date;
 
 /**
  * What readWhere matches a column against: a value (=), `{ in: [...] }` (IN), bounds such as
@@ -387,7 +390,7 @@ const checkCondition = (condition: Condition): void => {
 };
 
 /** Whether a row's value matches the condition. Null matches nothing */
-const matches =
+export const matches =
   (condition: Condition) =>
   (v: unknown): boolean => {
     if (!known(v)) return false;
@@ -442,13 +445,13 @@ export const rowRangesFor = (
 const equalTo = (condition: Condition): readonly Value[] | undefined =>
   isValue(condition) ? [condition] : "in" in condition ? condition.in : undefined;
 
-/** Bloom filters closer together than this are read in one request */
+/** Parts of a file closer together than this are read in one request */
 const GAP = 64 * 1024;
 
-type Span = { start: number; end: number };
+export type Span = { start: number; end: number };
 
 /** Byte spans sorted and joined where the gap between them is at most GAP */
-const coalesced = (spans: Span[]): Span[] =>
+export const coalesced = (spans: Span[]): Span[] =>
   [...spans]
     .sort((a, b) => a.start - b.start)
     .reduce<Span[]>((out, s) => {
@@ -505,6 +508,22 @@ const bloomFiltered = async (
     }),
   );
   return groups.filter((g) => !absent.has(g.index));
+};
+
+/**
+ * The rows of the row groups that can hold a match in the file's column, by min/max and, for = and
+ * IN when more than one row group is left, by bloom filter
+ */
+export const matchingRanges = async (
+  parquet: ParquetFile,
+  physical: string,
+  condition: Condition,
+): Promise<RowRange[]> => {
+  const groups = groupsFor(parquet.metadata, physical, condition);
+  const values = equalTo(condition);
+  return merged(
+    values && groups.length > 1 ? await bloomFiltered(parquet, physical, values, groups) : groups,
+  );
 };
 
 /**
@@ -598,13 +617,7 @@ export const readWhere = async <T = Record<string, unknown>>(
   const physical = c ? c.physical : column;
   // A column added after the file was written is null in every row, and null matches nothing
   if (physical === undefined) return [];
-  const ranges = await (async () => {
-    const groups = groupsFor(parquet.metadata, physical, condition);
-    const values = equalTo(condition);
-    return merged(
-      values && groups.length > 1 ? await bloomFiltered(parquet, physical, values, groups) : groups,
-    );
-  })();
+  const ranges = await matchingRanges(parquet, physical, condition);
   const wanted = columns && [column, ...columns.filter((c) => c !== column)];
   const rows = await Promise.all(
     ranges.map((r) =>

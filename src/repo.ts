@@ -277,6 +277,10 @@ const column = (field: Field, name: string): Column => {
   };
 };
 
+/** The columns of a table (schema.table), or undefined when the version has none */
+export const tableColumns = (version: Version, table: string): Column[] | undefined =>
+  tableOf(version, table)?.schema?.fields.map((f) => column(f, ""));
+
 /**
  * The data files of a table (schema.table), or undefined when the version has no such table.
  * Each carries its delete file and the table's columns, so openParquet and readRows leave out
@@ -285,7 +289,7 @@ const column = (field: Field, name: string): Column => {
 export const tableFiles = (version: Version, table: string): DataFile[] | undefined => {
   const found = tableOf(version, table);
   if (!found) return undefined;
-  const columns = (found.schema?.fields ?? []).map((f) => column(f, ""));
+  const columns = tableColumns(version, table) ?? [];
   const file = (f: { path: string; rows: number; bytes: number }) => ({
     key: keyOf(f.path, table),
     rows: f.rows,

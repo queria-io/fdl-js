@@ -272,6 +272,14 @@ describe("tableFiles", () => {
     expect(() => tableFiles(bare, "geo.town")).toThrow(/does not list the files of geo.town/);
   });
 
+  it("knows a table without a type by its files", async () => {
+    const version = await open(store);
+    const resources = version.manifest.resources.map(({ type: _type, ...r }) => r);
+    const untyped = { ...version, manifest: { ...version.manifest, resources } };
+    expect(tableNames(untyped)).toEqual(tableNames(version));
+    expect(tableFiles(untyped, "geo.town")).toEqual(tableFiles(version, "geo.town"));
+  });
+
   it("gives each data file its delete file and the table's columns", async () => {
     const version = await open(store);
     const [gone] = tableFiles(version, "main.gone")!;

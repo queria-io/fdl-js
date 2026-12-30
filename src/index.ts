@@ -8,6 +8,7 @@ export {
   type FileEntry,
   type Manifest,
   open,
+  openCatalog,
   type Resource,
   tableFiles,
   tableNames,

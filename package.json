@@ -1,7 +1,7 @@
 {
   "name": "@queria-io/fdl",
   "version": "0.0.0-semantic-release",
-  "description": "Read datasets published with FDL, without a query engine: find a version, list its files and read Parquet by range",
+  "description": "Read versioned FDL datasets through static Iceberg REST catalogs with Icebird and hyparquet",
   "keywords": [
     "cloudflare-workers",
     "fdl",
@@ -48,7 +48,8 @@
   },
   "dependencies": {
     "fzstd": "^0.1.1",
-    "hyparquet": "~1.32.0"
+    "hyparquet": "~1.32.0",
+    "icebird": "0.10.10"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",

@@ -1,4 +1,4 @@
-// Read a table as one: its rows across every data file, in the order the manifest lists the files,
+// Read a table as one: its rows across every data file, in Iceberg manifest order,
 // without deleted rows
 import { type Condition, type OpenOptions, openParquet, readRows, readWhere } from "./parquet.js";
 import { FdlError, tableFiles, type Version } from "./repo.js";
@@ -15,11 +15,11 @@ export type ReadTableOptions = OpenOptions & {
 };
 
 /**
- * The row count of a table (schema.table) without deleted rows, from the manifest alone, or
+ * The row count of a table (schema.table) without deleted rows, from Iceberg, or
  * undefined when the version has no such table
  */
-export const rowCount = (version: Version, table: string): number | undefined =>
-  tableFiles(version, table)?.reduce((n, f) => n + f.rows - (f.deletes?.rows ?? 0), 0);
+export const rowCount = async (version: Version, table: string): Promise<number | undefined> =>
+  (await tableFiles(version, table))?.reduce((n, f) => n + f.rows - (f.deleted?.size ?? 0), 0);
 
 /**
  * Reads a table (schema.table) of a version: the rows of all its data files, as readRows (or
@@ -32,7 +32,8 @@ export const readTable = async <T = Record<string, unknown>>(
   table: string,
   { columns, where, ...options }: ReadTableOptions = {},
 ): Promise<T[]> => {
-  const files = tableFiles(version, table);
+  if (store !== version.store) throw new FdlError("use the store that opened this version");
+  const files = await tableFiles(version, table);
   if (!files) throw new FdlError(`no table ${table}`);
   // Rows without any column would look like an answer, for example after a typo in the only name
   const names = files[0]?.columns?.map((c) => c.name);

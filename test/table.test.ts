@@ -3,16 +3,16 @@ import { fileStore } from "../src/node.js";
 import { FdlError, open } from "../src/repo.js";
 import { readTable, rowCount } from "../src/table.js";
 
-const store = fileStore(new URL("./fixture/repo/", import.meta.url).pathname);
+const store = fileStore(new URL("./fixture/rest-repo/", import.meta.url).pathname);
 
 describe("rowCount", () => {
   it("counts rows without the deleted ones, from the manifest", async () => {
     const version = await open(store);
-    expect(rowCount(version, "geo.town")).toBe(10000);
-    expect(rowCount(version, "main.gone")).toBe(5);
-    expect(rowCount(version, "main.renamed")).toBe(13);
-    expect(rowCount(version, "main.empty")).toBe(0);
-    expect(rowCount(version, "main.nope")).toBeUndefined();
+    expect(await rowCount(version, "geo.town")).toBe(10000);
+    expect(await rowCount(version, "main.gone")).toBe(5);
+    expect(await rowCount(version, "main.renamed")).toBe(13);
+    expect(await rowCount(version, "main.empty")).toBe(0);
+    expect(await rowCount(version, "main.nope")).toBeUndefined();
   });
 });
 

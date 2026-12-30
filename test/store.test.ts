@@ -5,7 +5,7 @@ import { open, tableFiles } from "../src/repo.js";
 import { fileStore } from "../src/node.js";
 import { httpStore, r2Store, type R2Like } from "../src/store.js";
 
-const dir = new URL("./fixture/repo/", import.meta.url).pathname;
+const dir = new URL("./fixture/rest-repo/", import.meta.url).pathname;
 const bytes = (key: string) => readFile(dir + key).catch(() => null);
 
 /** A server for the fixture that answers GET, HEAD and Range, failing the first request */
@@ -46,7 +46,7 @@ const bucket: R2Like = {
 };
 
 const readTown = async (store: ReturnType<typeof httpStore>) => {
-  const file = tableFiles(await open(store), "geo.town")![0]!;
+  const file = (await tableFiles(await open(store), "geo.town"))![0]!;
   expect(await store.size(file.key)).toBe(file.bytes);
   return readWhere(await openParquet(store, file), "local_government_code", "000009", ["n"]);
 };

@@ -19,7 +19,9 @@ export const fileStore = (dir: string): Store => {
   return {
     id: `file:${root}`,
     text: async (key) =>
-      readFile(file(key), "utf8").catch((e) => (missing(e) ? null : Promise.reject(e))),
+      readFile(file(key), "utf8").catch((e) =>
+        missing(e) || (e as NodeJS.ErrnoException).code === "EISDIR" ? null : Promise.reject(e),
+      ),
     size: async (key) =>
       stat(file(key)).then(
         (s) => s.size,

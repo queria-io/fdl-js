@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fileStore } from "../src/node.js";
 import { ExpiredError, FdlError, open, tableFiles, tableNames } from "../src/repo.js";
 import { isImmutable, NotFoundError, type Store } from "../src/store.js";
-import { readTable, rowCount } from "../src/table.js";
+import { objectKey } from "../src/iceberg.js";
 
 // The fixture (test/make-fixture.sh) has versions 1.0.0, 2.0.0 and 2.0.1
 const store = fileStore(new URL("./fixture/repo/", import.meta.url).pathname);
@@ -58,9 +58,9 @@ describe("open", () => {
 
   it("gives when the commit was made and its manifest", async () => {
     const version = await open(store);
-    expect(version.created).toBe(version.manifest.created);
-    expect(version.manifest.name).toBe("lake");
-    expect(version.manifest["fdl:commit"]).toBe(version.commit);
+    expect(version.created).toBe((await version.describe()).created);
+    expect((await version.describe()).name).toBe("lake");
+    expect((await version.describe())["fdl:commit"]).toBe(version.commit);
   });
 
   it("opens a commit that is not published, by its ID alone", async () => {
@@ -115,14 +115,20 @@ describe("open", () => {
   it("refuses a manifest that was withdrawn, is another commit's or is of another FDL", async () => {
     const { commit } = await open(store);
     const s = (edit: (json: Json) => unknown) => edited({ [`commits/${commit}.json`]: edit });
-    await expect(open(s(() => ({ "fdl:withdrawn": "why", "fdl:deleted": [] })))).rejects.toThrow(
-      ExpiredError,
-    );
     await expect(
-      open(s((m) => ({ ...m, "fdl:commit": "019b76da-a800-7000-8000-000000000001" }))),
+      (await open(s(() => ({ "fdl:withdrawn": "why", "fdl:deleted": [] })))).describe(),
+    ).rejects.toThrow(ExpiredError);
+    await expect(
+      (
+        await open(s((m) => ({ ...m, "fdl:commit": "019b76da-a800-7000-8000-000000000001" })))
+      ).describe(),
     ).rejects.toThrow(/holds commit/);
     await expect(
-      open(s((m) => ({ ...m, $schema: "https://fdl.queria.io/profiles/3/datapackage.json" }))),
+      (
+        await open(
+          s((m) => ({ ...m, $schema: "https://fdl.queria.io/profiles/3/datapackage.json" })),
+        )
+      ).describe(),
     ).rejects.toThrow(/unknown to this reader/);
   });
 });
@@ -179,23 +185,19 @@ const republished = (...versions: string[]): Store => {
 describe("the manifests of FDL 2.0", () => {
   const all = ["1.0.0", "2.0.0", "2.0.1"];
 
-  it("reads the same tables as from the manifests of the previews", async () => {
+  it("describes the same commit as the preview", async () => {
     const now = republished(...all);
     const [before, after] = await Promise.all([open(store), open(now)]);
-    expect(after.manifest.$schema).toBe("https://fdl.queria.io/schemas/v2/manifest.json");
-    expect(after.manifest.id).toBe(before.manifest["fdl:id"]);
-    expect(tableNames(after)).toEqual(tableNames(before));
-    for (const table of tableNames(before)) {
-      expect(tableFiles(after, table)).toEqual(tableFiles(before, table));
-      expect(rowCount(after, table)).toBe(rowCount(before, table));
-      expect(await readTable(now, after, table)).toEqual(await readTable(store, before, table));
-    }
+    expect((await after.describe()).$schema).toBe("https://fdl.queria.io/schemas/v2/manifest.json");
+    expect((await after.describe()).id).toBe((await before.describe())["fdl:id"]);
+    expect(after.commit).toEqual(before.commit);
   });
 
   it("follows the path in the list where versions of both are in one dataset", async () => {
     const s = republished("2.0.1");
     for (const rev of all) {
-      const { commit, number } = await open(s, rev);
+      const { commit, number, describe } = await open(s, rev);
+      expect((await describe())["fdl:commit"]).toBe(commit);
       expect(number).toBe(rev);
       expect(await numberOf(commit, s)).toBe(rev);
     }
@@ -233,10 +235,11 @@ describe("the manifests of FDL 2.0", () => {
 });
 
 describe("tableFiles", () => {
+  const store = fileStore(new URL("./fixture/rest-repo/", import.meta.url).pathname);
   it("lists the tables, without the documents", async () => {
     const version = await open(store);
-    version.manifest.resources.push({ name: "README.md", path: "assets/x" });
-    expect(tableNames(version).sort()).toEqual([
+    (await version.describe()).resources.push({ name: "README.md", path: "assets/x" });
+    expect((await tableNames(version)).sort()).toEqual([
       "geo.town",
       "main.empty",
       "main.gone",
@@ -244,30 +247,30 @@ describe("tableFiles", () => {
       "main.renamed",
       "main.widened",
     ]);
-    expect(tableFiles(version, "README.md")).toBeUndefined();
+    await expect(tableFiles(version, "README.md")).rejects.toThrow("invalid table name");
   });
 
-  it("finds a table in main by either name, whichever one the manifest has", async () => {
+  it("finds a table in main by either name, through the same REST endpoint", async () => {
     const version = await open(store);
-    const files = tableFiles(version, "main.renamed");
-    version.manifest.resources.find((r) => r.name === "main.renamed")!.name = "renamed";
-    expect(tableNames(version)).toContain("main.renamed");
-    expect(tableFiles(version, "main.renamed")).toEqual(files);
-    expect(tableFiles(version, "renamed")).toEqual(files);
+    const files = await tableFiles(version, "main.renamed");
+
+    expect(await tableNames(version)).toContain("main.renamed");
+    expect(await tableFiles(version, "main.renamed")).toEqual(files);
+    expect(await tableFiles(version, "renamed")).toEqual(files);
   });
 
   it("returns undefined for a missing table and [] for an empty one", async () => {
     const version = await open(store);
-    expect(tableFiles(version, "main.nope")).toBeUndefined();
-    expect(tableFiles(version, "main.empty")).toEqual([]);
+    expect(await tableFiles(version, "main.nope")).toBeUndefined();
+    expect(await tableFiles(version, "main.empty")).toEqual([]);
   });
 
-  it("gives each data file its delete file and the table's columns", async () => {
+  it("gives each data file its deleted positions and the table's columns", async () => {
     const version = await open(store);
-    const [gone] = tableFiles(version, "main.gone")!;
-    expect(gone).toMatchObject({ rows: 10, deletes: { rows: 5 } });
+    const [gone] = (await tableFiles(version, "main.gone"))!;
+    expect(gone).toMatchObject({ rows: 10, deleted: new Set([0, 1, 2, 3, 4]) });
     expect(gone!.key).toMatch(/^tables\/main\/gone\/.*\.parquet$/);
-    const [nested] = tableFiles(version, "main.nested")!;
+    const [nested] = (await tableFiles(version, "main.nested"))!;
     expect(nested!.columns!.map((c) => [c.name, c.type])).toEqual([
       ["id", "int"],
       ["s", "struct"],
@@ -278,10 +281,9 @@ describe("tableFiles", () => {
 
   it("refuses a path that leaves the dataset", async () => {
     for (const path of ["../x", "/x", "a//b", "a/%2e%2e/b", "a/.\t./b", "a?b", "a#b", "a%2fb"]) {
-      const version = await open(store);
-      const town = version.manifest.resources.find((r) => r.name === "geo.town")!;
-      town["fdl:files"]![0]!.path = path;
-      expect(() => tableFiles(version, "geo.town")).toThrow(FdlError);
+      expect(() =>
+        objectKey("https://example.org/lake/", "https://example.org/lake/" + path),
+      ).toThrow(FdlError);
       const listed = marked("2.0.1", { path });
       await expect(open(listed)).rejects.toThrow(FdlError);
     }
@@ -289,8 +291,6 @@ describe("tableFiles", () => {
 
   it("keeps a path with partitions and other characters", async () => {
     const path = "tables/a/key=1/name=%E6%9D%B1 x/f.parquet";
-    const version = await open(store);
-    version.manifest.resources.find((r) => r.name === "geo.town")!["fdl:files"]![0]!.path = path;
-    expect(tableFiles(version, "geo.town")![0]!.key).toBe(path);
+    expect(objectKey("https://example.org/lake/", "https://example.org/lake/" + path)).toBe(path);
   });
 });

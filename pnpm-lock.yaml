@@ -14,6 +14,9 @@ importers:
       hyparquet:
         specifier: ~1.32.0
         version: 1.32.0
+      icebird:
+        specifier: 0.10.10
+        version: 0.10.10
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261101.1
@@ -460,8 +463,28 @@ packages:
   fzstd@0.1.1:
     resolution: {integrity: sha512-dkuVSOKKwh3eas5VkJy1AW1vFpet8TA/fGmVA5krThl8YcOVE/8ZIoEA1+U1vEn5ckxxhLirSdY837azmbaNHA==}
 
+  hyparquet-compressors@1.1.6:
+    resolution: {integrity: sha512-gaqXrnv/8D2G+uq1RGFZnHZLZUiZEh9RwYMbcQUwJdvkY/e2xRojyABGR+In++MP5TQTze+TTinGqyDGIHIg/g==}
+
+  hyparquet-writer@0.18.13:
+    resolution: {integrity: sha512-brKCsqQuqCtbgkamO3q4foNWzQ12yLbtm8XRePBxoLRtVYXMKeSD88Qbhbv1NE9WGBsdLioseoFe5Ykwp0TatQ==}
+
   hyparquet@1.32.0:
     resolution: {integrity: sha512-SpkvdfgQjcdCJA+MTzo0WSreLLy/aLRYs3xetk1SsuFvq8vF+J/97OaRnZhf+p5Nx3J27i9FhSC0bJ5eQZG/7Q==}
+
+  hyparquet@1.35.4:
+    resolution: {integrity: sha512-Nz0S5m7oNLEczDMt53JHbKbyCNdwqo5szGbHgRSvTfN1XSlyDQyFxTbxxuxx1iyrJTqJqP6dfuhmKxUQdWiAdg==}
+
+  hysnappy@1.1.2:
+    resolution: {integrity: sha512-BmOXvB/T+bCUaiMYdr5/hbOuqoNbbtOsTbWO+YduMqgo51RJ7RtacqNnsMnhpo7JMsOr3rQNAbAfe5a8bWY7qQ==}
+
+  icebird@0.10.10:
+    resolution: {integrity: sha512-wfnO2Ebe45ApBlMBiJUhzKmk4fa/R4CizpI1Rs1OzKjgxZJvbQBAFQ/SEMhYV+13Lg40tPHLX6rGsgh9cxO8Bw==}
+    peerDependencies:
+      '@aws-sdk/credential-providers': ^3.0.0
+    peerDependenciesMeta:
+      '@aws-sdk/credential-providers':
+        optional: true
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -605,6 +628,9 @@ packages:
   source-map-js@1.3.0:
     resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
     engines: {node: '>=6.0.0'}
+
+  squirreling@0.17.17:
+    resolution: {integrity: sha512-7wQ14JBZ98mBI4Bnqll2fKT16Gp6Vb+aqJsYnTt6p9pKPx52lzzTYYKrFbG3rgVGZdCysU8Ds2u9+6AJsMhrQA==}
 
   stackback@0.0.2:
     resolution: {integrity: sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==}
@@ -983,7 +1009,27 @@ snapshots:
 
   fzstd@0.1.1: {}
 
+  hyparquet-compressors@1.1.6:
+    dependencies:
+      fzstd: 0.1.1
+      hysnappy: 1.1.2
+
+  hyparquet-writer@0.18.13:
+    dependencies:
+      hyparquet: 1.35.4
+
   hyparquet@1.32.0: {}
+
+  hyparquet@1.35.4: {}
+
+  hysnappy@1.1.2: {}
+
+  icebird@0.10.10:
+    dependencies:
+      hyparquet: 1.35.4
+      hyparquet-compressors: 1.1.6
+      hyparquet-writer: 0.18.13
+      squirreling: 0.17.17
 
   lightningcss-android-arm64@1.33.0:
     optional: true
@@ -1128,6 +1174,8 @@ snapshots:
   siginfo@2.0.0: {}
 
   source-map-js@1.3.0: {}
+
+  squirreling@0.17.17: {}
 
   stackback@0.0.2: {}
 

@@ -233,23 +233,13 @@ const fileColumns = (metadata: FileMetaData, columns: Column[]): FileColumn[] =>
   });
 };
 
-const deletedPositions = async (
-  store: Store,
-  deletes: NonNullable<DataFile["deletes"]>,
-  options: OpenOptions,
-): Promise<Set<number>> => {
-  const parquet = await openParquet(store, deletes, options);
-  const rows = await readRows<{ pos: number | bigint }>(parquet, { columns: ["pos"] });
-  return new Set(rows.map((r) => Number(r.pos)));
-};
-
 /**
  * Opens a data file: reads its footer, from the cache when it is there, and the positions in its
  * delete file when it has one
  */
 export const openParquet = async (
   store: Store,
-  { key, bytes, deletes, columns }: DataFile,
+  { key, bytes, deleted, columns }: DataFile,
   options: OpenOptions = {},
 ): Promise<ParquetFile> => {
   const { cache, onRead } = options;
@@ -264,10 +254,7 @@ export const openParquet = async (
     await cache?.put(cacheKey, read).catch(() => {});
     return read;
   };
-  const [metadata, deleted] = await Promise.all([
-    footer().then(parquetMetadata),
-    deletes ? deletedPositions(store, deletes, options) : undefined,
-  ]);
+  const metadata = parquetMetadata(await footer());
   return {
     key,
     file,

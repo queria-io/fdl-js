@@ -1,6 +1,5 @@
-// Find a published version in a dataset's version list and list the data files of its tables from
-// the commit manifest. The Iceberg metadata is never opened
-import { NotFoundError, type Store } from "./store.js";
+// Resolve package versions independently of Iceberg table reads.
+import { httpStore, type HttpOptions, NotFoundError, type Store } from "./store.js";
 
 export class FdlError extends Error {}
 
@@ -63,33 +62,32 @@ export type Manifest = {
   [k: string]: unknown;
 };
 
-/** One version of a dataset */
+/** A pinned catalog. Reading tables never loads the optional package description. */
 export type Version = {
-  /** The commit ID, which names the content */
   commit: string;
-  /** The version number. A commit that is not published has none */
   number?: string;
-  /** When the commit was made (ISO 8601) */
-  created: string;
-  manifest: Manifest;
+  created?: string;
+  store: Store;
+  describe: () => Promise<Manifest>;
 };
 
 /** A column of a table. id is the field_id it has in every data file */
 export type Column = { id: number; name: string; type: string; children?: Column[] };
 
-/** A data file to read: its key in the store, and its rows and size from the manifest */
+/** A data file to read: its key in the store, and its rows and size from Iceberg */
 export type DataFile = {
   key: string;
   rows: number;
   bytes: number;
-  /** The file that lists the positions of the data file's deleted rows */
-  deletes?: { key: string; rows: number; bytes: number };
+  /** Physical row positions resolved by Icebird. */
+  deleted?: Set<number>;
   /** The table's columns, to find them in the file by field_id */
   columns?: Column[];
 };
 
 /** A version in the version list */
 type Listed = {
+  created?: string;
   path: string;
   "fdl:version": string;
   "fdl:commit": string;
@@ -97,12 +95,12 @@ type Listed = {
   "fdl:withdrawn"?: string;
 };
 
-const COMMIT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const COMMIT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // A relative path that stays under the root: no control characters (URLs drop tabs and newlines),
 // backslashes, query or fragment, and no empty, "." or ".." segment. Dot segments are also caught
 // percent-encoded, since URLs resolve %2e%2e as ..
-const safe = (path: string) =>
+export const safe = (path: string) =>
   path !== "" &&
   ![...path].some((c) => c < " " || c === "\u007f" || c === "\\" || c === "?" || c === "#") &&
   path
@@ -207,11 +205,42 @@ const readManifest = async (
   return manifest;
 };
 
-/** Reads the manifest of a version in the list */
-const readListed = async (store: Store, listed: Listed): Promise<Version> => {
+/** Open a pinned FDL REST endpoint without consulting either package document. */
+export const openCatalog = (url: string, options?: HttpOptions): Version => {
+  const endpoint = new URL(url);
+  const parts = endpoint.pathname.match(/^(.*\/)rest\/([^/]+)\/?$/);
+  if (
+    !parts ||
+    !COMMIT_ID.test(parts[2]) ||
+    !["http:", "https:"].includes(endpoint.protocol) ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.search ||
+    endpoint.hash
+  )
+    throw new FdlError("expected a fixed rest/<commit> URL");
+  endpoint.pathname = parts[1];
+  const store = httpStore(endpoint.href, options);
+  const commit = parts[2];
+  return {
+    store,
+    commit,
+    describe: () =>
+      readManifest(store, commit, `datapackage-${commit}.json`, `commits/${commit}.json`),
+  };
+};
+
+const readListed = (store: Store, listed: Listed): Version => {
   const commit = listed["fdl:commit"];
-  const manifest = await readManifest(store, commit, keyOf(listed.path, LIST));
-  return { commit, number: listed["fdl:version"], created: manifest.created, manifest };
+  if (!COMMIT_ID.test(commit)) throw new FdlError("invalid commit in version list");
+  const key = keyOf(listed.path, LIST);
+  return {
+    store,
+    commit,
+    number: listed["fdl:version"],
+    created: listed.created,
+    describe: () => readManifest(store, commit, key),
+  };
 };
 
 /** Reads the manifest of a commit that is not in the list, from where FDL 2.0 or a preview puts it */
@@ -222,7 +251,7 @@ const readUnlisted = async (store: Store, commit: string): Promise<Version> => {
     `datapackage-${commit}.json`,
     `commits/${commit}.json`,
   );
-  return { commit, created: manifest.created, manifest };
+  return { store, commit, created: manifest.created, describe: async () => manifest };
 };
 
 /** Reads a commit by its ID. It may be one that is pushed and not published */
@@ -248,52 +277,4 @@ export const currentCommit = async (store: Store, rev: string): Promise<string> 
 export const open = async (store: Store, rev = "latest"): Promise<Version> =>
   COMMIT_ID.test(rev) ? openCommit(store, rev) : readListed(store, await resolve(store, rev));
 
-/** The full name of a table. Before FDL 2.0, fdl add left out the schema of a table in main */
-const qualified = (table: string) => (table.includes(".") ? table : `main.${table}`);
-
-const tableOf = (version: Version, table: string): Resource | undefined =>
-  version.manifest.resources.find(
-    (r) => r["fdl:files"] !== undefined && qualified(r.name) === qualified(table),
-  );
-
-/** The names (schema.table) of the version's tables */
-export const tableNames = (version: Version): string[] =>
-  version.manifest.resources.flatMap((r) => (r["fdl:files"] ? [qualified(r.name)] : []));
-
-const childrenOf = (field: Field): Column[] => [
-  ...(field["fdl:fields"] ?? []).map((f) => column(f, "")),
-  ...(field["fdl:element"] ? [column(field["fdl:element"], "element")] : []),
-  ...(field["fdl:key"] ? [column(field["fdl:key"], "key")] : []),
-  ...(field["fdl:value"] ? [column(field["fdl:value"], "value")] : []),
-];
-
-const column = (field: Field, name: string): Column => {
-  const children = childrenOf(field);
-  return {
-    id: field["fdl:id"],
-    name: field.name ?? name,
-    type: field["fdl:type"],
-    ...(children.length > 0 ? { children } : {}),
-  };
-};
-
-/**
- * The data files of a table (schema.table), or undefined when the version has no such table.
- * Each carries its delete file and the table's columns, so openParquet and readRows leave out
- * deleted rows and find renamed columns by field_id
- */
-export const tableFiles = (version: Version, table: string): DataFile[] | undefined => {
-  const found = tableOf(version, table);
-  if (!found) return undefined;
-  const columns = (found.schema?.fields ?? []).map((f) => column(f, ""));
-  const file = (f: { path: string; rows: number; bytes: number }) => ({
-    key: keyOf(f.path, table),
-    rows: f.rows,
-    bytes: f.bytes,
-  });
-  return (found["fdl:files"] ?? []).map((f) => ({
-    ...file(f),
-    ...(f.deletes ? { deletes: file(f.deletes) } : {}),
-    columns,
-  }));
-};
+export { tableFiles, tableNames } from "./iceberg.js";

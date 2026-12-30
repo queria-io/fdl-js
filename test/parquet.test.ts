@@ -11,8 +11,8 @@ import {
 } from "../src/parquet.js";
 import { FdlError, open, tableFiles } from "../src/repo.js";
 
-const store = fileStore(new URL("./fixture/repo/", import.meta.url).pathname);
-const town = async () => tableFiles(await open(store), "geo.town")![0]!;
+const store = fileStore(new URL("./fixture/rest-repo/", import.meta.url).pathname);
+const town = async () => (await tableFiles(await open(store), "geo.town"))![0]!;
 
 type Town = { local_government_code: string; n: bigint; name: string };
 
@@ -171,7 +171,9 @@ describe("reading rows", () => {
 describe("tables changed after their files were written", () => {
   const read = async (table: string, rev?: string) => {
     const version = await open(store, rev);
-    const files = await Promise.all(tableFiles(version, table)!.map((f) => openParquet(store, f)));
+    const files = await Promise.all(
+      (await tableFiles(version, table))!.map((f) => openParquet(store, f)),
+    );
     return (await Promise.all(files.map((f) => readRows(f)))).flat();
   };
 
@@ -189,7 +191,7 @@ describe("tables changed after their files were written", () => {
   });
 
   it("reads a range with the deleted positions of that range", async () => {
-    const [file] = tableFiles(await open(store), "main.gone")!;
+    const [file] = (await tableFiles(await open(store), "main.gone"))!;
     const parquet = await openParquet(store, file!);
     expect(await readRows(parquet, { rowStart: 2, rowEnd: 7, columns: ["i"] })).toEqual([
       { i: 5n },
@@ -199,7 +201,7 @@ describe("tables changed after their files were written", () => {
 
   it("finds rows by a renamed column", async () => {
     const version = await open(store);
-    const [first] = tableFiles(version, "main.renamed")!;
+    const [first] = (await tableFiles(version, "main.renamed"))!;
     const parquet = await openParquet(store, first!);
     expect(await readWhere(parquet, "b", 4)).toEqual([{ b: 4n, c: null }]);
     expect(await readWhere(parquet, "c", "x")).toEqual([]);
@@ -207,7 +209,7 @@ describe("tables changed after their files were written", () => {
   });
 
   it("reads a range past the end of a file that lacks every column asked for", async () => {
-    const [first] = tableFiles(await open(store), "main.renamed")!;
+    const [first] = (await tableFiles(await open(store), "main.renamed"))!;
     const parquet = await openParquet(store, first!);
     expect(await readRows(parquet, { rowStart: 5, rowEnd: 100, columns: ["c"] })).toHaveLength(5);
     expect(await readRows(parquet, { rowStart: 50, columns: ["c"] })).toEqual([]);

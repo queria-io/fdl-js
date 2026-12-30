@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Builds test/fixture/repo with the fdl v2 command (https://github.com/queria-io/fdl).
+# Builds test/fixture/rest-repo with the fdl v2 command (https://github.com/queria-io/fdl).
 # Usage: FDL=fdl PYTHON=python test/make-fixture.sh
-# PYTHON has duckdb 2 or later
+# PYTHON has duckdb 2 or later with the ducklake extension installed.
+# Keep the older repo/ as a preview-format fixture.
 set -euo pipefail
 cd "$(dirname "$0")/fixture"
 FDL=$(command -v "${FDL:-fdl}")
 PYTHON=${PYTHON:-python}
 export FDL_AUTHOR_NAME=test
-rm -rf repo work && mkdir work
+rm -rf rest-repo work && mkdir work
 sql() {
   "$PYTHON" - "$1" <<'PY'
 import sys, duckdb
@@ -29,7 +30,7 @@ path = "work/datapackage.json"
 package = json.load(open(path))
 package["name"] = "lake"
 package["fdl:ducklake"] = {"catalog": "lake.duckdb", "path": "tables/"}
-package["fdl:publish"] = {"local": {"url": "https://example.org/lake/", "store": "../repo"}}
+package["fdl:publish"] = {"local": {"url": "https://example.org/lake/", "store": "../rest-repo"}}
 json.dump(package, open(path, "w"))
 PY
 sql "
@@ -66,8 +67,11 @@ release Second
 sql "DELETE FROM lake.main.gone WHERE i < 5"
 release Third
 rm -rf work
-# The reader opens nothing but the version list, the manifests and the data; leave the rest out
-rm -rf repo/catalog repo/rest repo/profiles repo/history repo/releases repo/commits/*.db
+# Retain the static REST endpoints, their Iceberg metadata and all data files.
+rm -rf rest-repo/profiles rest-repo/history rest-repo/releases rest-repo/commits
+# The reader needs only pinned REST responses and the Avro and Puffin objects.
+rm -rf rest-repo/rest/v1 rest-repo/assets
+find rest-repo/catalog -name "*.metadata.json" -delete
 # A plain Parquet file for the row group filters: kind is not sorted, so only its bloom filter
 # tells the groups apart; addr is sorted, in code point order
 "$PYTHON" - <<'PY'

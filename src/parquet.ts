@@ -445,18 +445,18 @@ export const rowRangesFor = (
 const equalTo = (condition: Condition): readonly Value[] | undefined =>
   isValue(condition) ? [condition] : "in" in condition ? condition.in : undefined;
 
-/** Parts of a file closer together than this are read in one request */
+/** Bloom filters closer together than this are read in one request */
 const GAP = 64 * 1024;
 
 export type Span = { start: number; end: number };
 
-/** Byte spans sorted and joined where the gap between them is at most GAP */
-export const coalesced = (spans: Span[]): Span[] =>
+/** Byte spans sorted and joined where the gap between them is at most gap */
+export const coalesced = (spans: Span[], gap: number): Span[] =>
   [...spans]
     .sort((a, b) => a.start - b.start)
     .reduce<Span[]>((out, s) => {
       const last = out.at(-1);
-      return last && s.start - last.end <= GAP
+      return last && s.start - last.end <= gap
         ? [...out.slice(0, -1), { start: last.start, end: Math.max(last.end, s.end) }]
         : [...out, s];
     }, []);
@@ -489,7 +489,7 @@ const bloomFiltered = async (
   });
   if (spans.length === 0) return groups;
   const reads = await Promise.all(
-    coalesced(spans).map(async (r) => ({
+    coalesced(spans, GAP).map(async (r) => ({
       ...r,
       view: new DataView(await file.slice(r.start, r.end)),
     })),

@@ -152,6 +152,12 @@ const pick = (
   return picked;
 };
 
+/**
+ * Columns of a row group closer together than this are read in one request. A browser waits longer
+ * for another request than for the bytes between
+ */
+const COLUMN_GAP = 128 * 1024;
+
 /** The spans that hold the columns in the row groups of the range. Near ones of a group are joined */
 const spansOf = ({ metadata }: ParquetFile, names: string[], range: RowRange): Span[] => {
   let end = 0;
@@ -165,6 +171,7 @@ const spansOf = ({ metadata }: ParquetFile, names: string[], range: RowRange): S
         const at = Number(m.dictionary_page_offset || m.data_page_offset);
         return [{ start: at, end: at + Number(m.total_compressed_size) }];
       }),
+      COLUMN_GAP,
     );
   });
 };
@@ -178,7 +185,6 @@ const readChunks = async (
 ): Promise<Map<string, Chunk[]>> => {
   const chunks = new Map<string, Chunk[]>(names.map((name) => [name, []]));
   if (names.length === 0 || range.rowStart >= range.rowEnd) return chunks;
-  // Another request costs more than the bytes between near columns, so they are read together
   const read = spansOf(parquet, names, range).map(({ start, end }) => ({
     start,
     end,

@@ -386,6 +386,64 @@ const checkCondition = (condition: Condition): void => {
   if (!ok) throw new Error(`a condition takes in, prefix, or gt/gte/lt/lte: ${keys.join(", ")}`);
 };
 
+const INTEGER = /^(0|-?[1-9]\d*)$/;
+const DAY = /^\d{4}-\d\d-\d\d$/;
+const INSTANT = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3})(\d{3})Z?$/;
+
+/**
+ * A bound of the manifest as the value rows hold, or undefined when the type or the way the bound
+ * is written is not one known here, so that the file is read. A timestamp widens to the millisecond
+ * that a Date holds: down for a lower bound, up for an upper one
+ */
+const boundValue = (type: string, text: string | undefined, upper: boolean): Value | undefined => {
+  if (text === undefined) return undefined;
+  if (type === "string") return text;
+  if (type === "int" || type === "long") return INTEGER.test(text) ? BigInt(text) : undefined;
+  if (type === "float" || type === "double") {
+    const n = text.trim() === "" ? Number.NaN : Number(text);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  if (type === "date") return DAY.test(text) ? new Date(`${text}T00:00:00Z`) : undefined;
+  if (type !== "timestamp" && type !== "timestamptz") return undefined;
+  const [, millis, micros] = INSTANT.exec(text) ?? [];
+  if (millis === undefined) return undefined;
+  const time = Date.parse(`${millis}Z`) + (upper && micros !== "000" ? 1 : 0);
+  return Number.isNaN(time) ? undefined : new Date(time);
+};
+
+/** What a value compares with: a number with a bigint, a string with a string, a Date with a Date */
+const kind = (v: Value) =>
+  v instanceof Date ? "date" : typeof v === "bigint" ? "number" : typeof v;
+
+const valuesOf = (condition: Condition): Value[] =>
+  isValue(condition)
+    ? [condition]
+    : "in" in condition
+      ? [...condition.in]
+      : "prefix" in condition
+        ? [condition.prefix]
+        : [condition.gt, condition.gte, condition.lt, condition.lte].filter(known);
+
+/**
+ * The data files whose least and greatest value of a column can match the condition, as where of
+ * readTable matches rows. A file is kept when the manifest gives no bounds for the column, when the
+ * column's type is not one whose bounds are compared here (decimal, boolean, time and nested
+ * types), or when the condition's values are not of the column's type
+ */
+export const filesFor = (files: DataFile[], column: string, condition: Condition): DataFile[] => {
+  checkCondition(condition);
+  const values = valuesOf(condition);
+  return files.filter((file) => {
+    const found = file.columns?.find((c) => c.name === column);
+    if (!found) return true;
+    const min = boundValue(found.type, file.lower?.[found.id], false);
+    const max = boundValue(found.type, file.upper?.[found.id], true);
+    const comparable = (bound: Value | undefined) =>
+      bound === undefined || values.every((v) => kind(v) === kind(bound));
+    return !comparable(min) || !comparable(max) || mayHold(condition, min, max);
+  });
+};
+
 /** Whether a row's value matches the condition. Null matches nothing */
 const matches =
   (condition: Condition) =>

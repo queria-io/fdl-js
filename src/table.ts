@@ -1,6 +1,13 @@
 // Read a table as one: its rows across every data file, in the order the manifest lists the files,
 // without deleted rows
-import { type Condition, type OpenOptions, openParquet, readRows, readWhere } from "./parquet.js";
+import {
+  type Condition,
+  filesFor,
+  type OpenOptions,
+  openParquet,
+  readRows,
+  readWhere,
+} from "./parquet.js";
 import { FdlError, tableFiles, type Version } from "./repo.js";
 import type { Store } from "./store.js";
 
@@ -38,8 +45,10 @@ export const readTable = async <T = Record<string, unknown>>(
   const names = files[0]?.columns?.map((c) => c.name);
   if (names && columns?.length && !columns.some((c) => names.includes(c)))
     throw new FdlError(`no column ${columns.join(", ")} in ${table}`);
+  // Files whose bounds in the manifest cannot match are not opened
+  const wanted = where ? filesFor(files, where[0], where[1]) : files;
   const rows = await Promise.all(
-    files.map(async (file) => {
+    wanted.map(async (file) => {
       const parquet = await openParquet(store, file, options);
       return where
         ? readWhere<T>(parquet, where[0], where[1], columns)

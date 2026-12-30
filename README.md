@@ -87,6 +87,8 @@ await readWhere(parquet, "address", { prefix: "東京都千代田区" }); // LIK
 
 Strings compare in code point order, as Parquet's statistics do, and null matches nothing. For a value or `in`, when min/max leaves more than one row group, `readWhere` also reads the columns' bloom filters and leaves out the row groups whose filter holds none of the values. `rowRangesFor(parquet.metadata, column, condition)` gives the row ranges that min/max leaves.
 
+With `where`, `readTable` does not open the files whose least and greatest value in the manifest cannot match. `filesFor(files, column, condition)` leaves the same files out of the list that `tableFiles` gives. It compares strings, integers, floating-point numbers, dates and timestamps, and keeps a file when the manifest gives no bounds for the column or the column has another type, such as decimal.
+
 Rows are read as Iceberg readers return them. Deleted rows are left out. Columns are found by the ID the manifest gives them, which is the Parquet `field_id`, so a renamed column is read under its new name, a dropped one is left out, and one added after a file was written is null in that file's rows. Fields inside a `struct`, `list` or `map` are found the same way. Values are typed as hyparquet returns them, except that a `long` column is always a `bigint`.
 
 For exact decimals, pass `decimalAsString: true` to `readRows`. It returns each Parquet DECIMAL as a string with the scale stored in the file, including decimals inside structs, lists and maps. For example, `90071992547409.93` stays `"90071992547409.93"` without passing through a JavaScript number. Nulls stay null. Other reads of the same file keep the default types.

@@ -33,6 +33,8 @@ export type FileEntry = {
   bytes: number;
   rows: number;
   hash?: string;
+  lower?: Record<string, string>;
+  upper?: Record<string, string>;
   deletes?: { path: string; bytes: number; rows: number; hash?: string };
   [k: string]: unknown;
 };
@@ -88,6 +90,9 @@ export type DataFile = {
   deletes?: { key: string; rows: number; bytes: number };
   /** The table's columns, to find them in the file by field_id */
   columns?: Column[];
+  /** The least and greatest value of each column in the file, by field_id, as the manifest writes them */
+  lower?: Record<string, string>;
+  upper?: Record<string, string>;
 };
 
 /** A version in the version list */
@@ -301,5 +306,7 @@ export const tableFiles = (version: Version, table: string): DataFile[] | undefi
     ...file(f),
     ...(f.deletes ? { deletes: file(f.deletes) } : {}),
     columns,
+    ...(f.lower ? { lower: f.lower } : {}),
+    ...(f.upper ? { upper: f.upper } : {}),
   }));
 };

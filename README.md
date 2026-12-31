@@ -81,6 +81,39 @@ At most once a minute, a call also reads the version list again and passes that 
 
 When that read finds that the held version was withdrawn or expired and no other takes its place, the next call throws `ExpiredError` with the reason.
 
+## Read vectors and keep exact values
+
+```ts
+import { readTableColumns } from "@queria-io/fdl";
+
+const { rows, columns } = await readTableColumns(store, version, "main.town", {
+  columns: ["name", "population"],
+  rowStart: 0,
+  rowEnd: 10000,
+});
+const population = columns.population!;
+for (let i = 0; i < rows; i++) {
+  if (population.valid?.[i] !== 0) console.log(population.values[i]);
+}
+```
+
+Both table readers take a half-open range of live rows in manifest order, after position deletes and before `where`. For a single opened file, `readColumns(parquet, options)` uses physical offsets like `readRows`. Numeric vectors use typed arrays. A zero in the optional validity mask marks a null. Other arrays contain nulls directly. Longs use BigInt64Array unless `longAsNumber: true` requests Float64Array, which rejects unsafe integers.
+
+Icebird's `prepareScan()` handles projection, manifests, deletes and compatible predicate pruning. FDL JS checks the remaining conditions and collects batches in order. An explicit row range disables predicate pruning to preserve offsets. Prefixes and string ranges are checked after reading. Set `maxGapBytes: 131072` to join nearby concurrent Parquet reads within a file. This can save requests at the cost of additional bytes. It is off by default.
+
+By default decimals are numbers and timestamps are Dates. Both conversions can lose precision. For exact values use `decimalAsString: true` and `timestampAsMicros: true` on either table reader. Use decimal strings and bigint epoch microseconds respectively in `where`. Decimal comparisons are numeric. Timestamps with sub-microsecond fractions are rejected. For example:
+
+```ts
+const payments = await readTableColumns(store, version, "main.payments", {
+  columns: ["amount", "paid_at"],
+  decimalAsString: true,
+  timestampAsMicros: true,
+  where: ["amount", { gt: "9.99" }],
+});
+```
+
+When the projection needs exact conversion or the caller supplies a footer cache, the reader uses Icebird manifests and reads Parquet directly with hyparquet. This path skips range joining and avoids relying on rounded statistics for exact filters. It may materialize rows before building vectors. Both paths use the same static REST catalog and require no package file list.
+
 ## Reading files
 
 `readTable` opens the files each time. To keep them open, list them with `tableFiles` and open them with `openParquet`:

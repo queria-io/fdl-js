@@ -41,6 +41,7 @@ export type FileEntry = {
  * only where any Parquet reader can read them as they are, so find them with tableFiles
  */
 export type Resource = {
+  type?: string;
   name: string;
   path?: string | string[];
   schema?: { fields: Field[] };

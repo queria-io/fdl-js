@@ -1,3 +1,5 @@
+import { rangeReader } from "./ranges.js";
+import type { OpenOptions } from "./parquet.js";
 import { icebergManifests } from "icebird";
 import { splitManifestEntries } from "icebird/src/manifest.js";
 import { fetchDeleteMaps } from "icebird/src/fetch.js";
@@ -39,10 +41,11 @@ function size(n: unknown) {
 
 export const tableNames = ({ store, commit }: Version) => listTables(store, commit);
 
-export async function tableFiles(
+export async function openIceberg(
   { store, commit }: Version,
   table: string,
-): Promise<DataFile[] | undefined> {
+  options: OpenOptions & { maxGapBytes?: number } = {},
+) {
   const metadata = await loadTable(store, commit, table);
   if (!metadata) return undefined;
   if (metadata["format-version"] !== 3) throw new FdlError("expected an FDL Iceberg v3 table");
@@ -52,9 +55,9 @@ export async function tableFiles(
   const schema = metadata.schemas.find((s) => s["schema-id"] === metadata["current-schema-id"]);
   if (!schema) throw new FdlError("missing current schema");
   const columns = schema.fields.map(column);
-  if (metadata["current-snapshot-id"] == null || metadata["current-snapshot-id"] === -1) {
+  const empty = metadata["current-snapshot-id"] == null || metadata["current-snapshot-id"] === -1;
+  if (empty) {
     if (metadata.snapshots?.length) throw new FdlError("missing current snapshot");
-    return [];
   }
   const resolver = {
     reader: async (path: string, length?: number) => {
@@ -62,19 +65,35 @@ export async function tableFiles(
       const n = length ?? (await store.size(key));
       if (n === null) throw new NotFoundError(key);
       const byteLength = size(n);
+      const read = rangeReader(store, key, options);
       return {
         byteLength,
         slice: async (start: number, end = byteLength) => {
           if (size(start) > size(end) || end > byteLength)
             throw new FdlError("invalid Iceberg range");
           if (start === end) return new ArrayBuffer(0);
-          const bytes = await store.range(key, start, end - start);
+          const bytes = await read(start, end);
           if (bytes.byteLength !== end - start) throw new FdlError("short Iceberg read");
           return bytes;
         },
       };
     },
   };
+  return { columns, root, resolver, metadata, empty };
+}
+export type IcebergTable = NonNullable<Awaited<ReturnType<typeof openIceberg>>>;
+export async function tableFiles(version: Version, table: string): Promise<DataFile[] | undefined> {
+  const source = await openIceberg(version, table);
+  return source && dataFiles(source);
+}
+export async function dataFiles({
+  metadata,
+  resolver,
+  columns,
+  empty,
+  root,
+}: IcebergTable): Promise<DataFile[]> {
+  if (empty) return [];
   const manifests = await icebergManifests({ metadata, resolver });
   const { dataEntries, deleteEntries } = splitManifestEntries(manifests);
   if (deleteEntries.some((e) => e.data_file.content !== 1))

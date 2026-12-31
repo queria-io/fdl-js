@@ -17,6 +17,9 @@ importers:
       icebird:
         specifier: 0.10.10
         version: 0.10.10
+      squirreling:
+        specifier: 0.17.17
+        version: 0.17.17
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261101.1

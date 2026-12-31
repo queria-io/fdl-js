@@ -9,7 +9,7 @@ import {
   parquetReadObjects,
 } from "hyparquet";
 import { hashParquetValue, readBloomFilter, sbbfContains } from "hyparquet/src/bloom.js";
-import { exactDecimals } from "./decimal.js";
+import { decimal, decimalKey, exactDecimals } from "./decimal.js";
 import { type Column, type DataFile, FdlError } from "./repo.js";
 import type { Store } from "./store.js";
 
@@ -119,12 +119,29 @@ const readFooter = async (file: AsyncBuffer): Promise<ArrayBuffer> => {
  * values to the column as it is now (renamed or added struct fields, integers widened to long)
  */
 export type FileColumn = {
+  type?: string;
   name: string;
   physical: string | undefined;
   convert: (value: unknown) => unknown;
 };
 
-export type ParquetFile = {
+type Precision = {
+  /** Return decimals as fixed-point strings. */
+  decimalAsString?: boolean;
+  /** Return timestamps as bigint microseconds since the epoch. */
+  timestampAsMicros?: boolean;
+};
+
+const microsecondParsers = {
+  timestampFromMilliseconds: (value: bigint) => value * 1000n,
+  timestampFromMicroseconds: (value: bigint) => value,
+  timestampFromNanoseconds: (value: bigint) => {
+    if (value % 1000n !== 0n) throw new FdlError("timestamp has sub-microsecond precision");
+    return value / 1000n;
+  },
+};
+
+export type ParquetFile = Precision & {
   key: string;
   file: AsyncBuffer;
   metadata: FileMetaData;
@@ -134,7 +151,7 @@ export type ParquetFile = {
   deleted?: Set<number>;
 };
 
-export type OpenOptions = { cache?: FooterCache; onRead?: OnRead };
+export type OpenOptions = Precision & { cache?: FooterCache; onRead?: OnRead };
 
 /** An element of the file's schema with its children */
 type Node = { name: string; id?: number; children: Node[] };
@@ -227,6 +244,7 @@ const fileColumns = (metadata: FileMetaData, columns: Column[]): FileColumn[] =>
     const node = childFor(root, c);
     return {
       name: c.name,
+      type: c.type,
       physical: node?.name,
       convert: node ? converter(c, node) : (v) => v,
     };
@@ -259,6 +277,8 @@ export const openParquet = async (
     key,
     file,
     metadata,
+    decimalAsString: options.decimalAsString ?? false,
+    timestampAsMicros: options.timestampAsMicros ?? false,
     ...(columns ? { columns: fileColumns(metadata, columns) } : {}),
     ...(deleted ? { deleted } : {}),
   };
@@ -362,7 +382,7 @@ const mayHold = (condition: Condition, min: unknown, max: unknown): boolean => {
 const BOUNDS = new Set(["gt", "gte", "lt", "lte"]);
 
 /** Throws on a condition whose keys do not form one of the shapes of Condition */
-const checkCondition = (condition: Condition): void => {
+export const checkCondition = (condition: Condition): void => {
   if (isValue(condition)) return;
   if (condition === null || Array.isArray(condition))
     throw new Error("a condition is a value or an object such as { in: [...] }");
@@ -374,7 +394,7 @@ const checkCondition = (condition: Condition): void => {
 };
 
 /** Whether a row's value matches the condition. Null matches nothing */
-const matches =
+export const matches =
   (condition: Condition) =>
   (v: unknown): boolean => {
     if (!known(v)) return false;
@@ -502,13 +522,15 @@ const bloomFiltered = async (
  * decimal values as exact fixed-point strings, including in nested fields.
  */
 export const readRows = async <T = Record<string, unknown>>(
-  { file, metadata, columns: table, deleted }: ParquetFile,
+  parquet: ParquetFile,
   {
     columns,
-    decimalAsString,
+    decimalAsString = parquet.decimalAsString,
+    timestampAsMicros = parquet.timestampAsMicros,
     ...range
-  }: Partial<RowRange> & { columns?: string[]; decimalAsString?: boolean } = {},
+  }: Partial<RowRange> & Precision & { columns?: string[] } = {},
 ): Promise<T[]> => {
+  const { file, metadata, columns: table, deleted } = parquet;
   const start = range.rowStart ?? 0;
   const exact = decimalAsString ? exactDecimals(metadata) : undefined;
   const input = {
@@ -516,6 +538,7 @@ export const readRows = async <T = Record<string, unknown>>(
     metadata,
     compressors,
     ...range,
+    ...(timestampAsMicros ? { parsers: microsecondParsers } : {}),
     ...(exact ? { metadata: exact.metadata, utf8: false } : {}),
   };
   const keep = <R>(rows: R[]) => {
@@ -565,6 +588,20 @@ const same = (a: unknown, b: Value): boolean =>
     // oxlint-disable-next-line eqeqeq
     a == b);
 
+// Match both operands in the same exact representation. Footer stats may already
+// have been rounded to a number or a Date, so they cannot rule out matches.
+const exactMatcher = (condition: Condition, key: (v: unknown) => bigint) => {
+  if (isValue(condition)) return matches(key(condition));
+  if ("in" in condition) return matches({ in: condition.in.map(key) });
+  if ("prefix" in condition) throw new FdlError("prefix requires a text column");
+  return matches(Object.fromEntries(Object.entries(condition).map(([k, v]) => [k, key(v)])));
+};
+
+const timestampKey = (value: unknown) => {
+  if (typeof value !== "bigint") throw new FdlError("expected bigint microseconds");
+  return value;
+};
+
 /**
  * The rows where column matches the condition: a value, `{ in: [...] }`, bounds such as
  * `{ gte: a, lt: b }`, or `{ prefix: "xxx" }`. Reads only the row groups whose min/max can match,
@@ -577,15 +614,30 @@ export const readWhere = async <T = Record<string, unknown>>(
   column: string,
   condition: Condition,
   columns?: string[],
+  range: Partial<RowRange> = {},
 ): Promise<T[]> => {
   const c = parquet.columns?.find((t) => t.name === column);
   if (parquet.columns && !c) throw new Error(`no column ${column}`);
   checkCondition(condition);
-  const match = matches(condition);
+
   const physical = c ? c.physical : column;
   // A column added after the file was written is null in every row, and null matches nothing
   if (physical === undefined) return [];
+  const { element } = leafColumn(parquet.metadata, physical);
+  const timestamp =
+    element.logical_type?.type === "TIMESTAMP" ||
+    element.converted_type === "TIMESTAMP_MICROS" ||
+    element.converted_type === "TIMESTAMP_MILLIS" ||
+    element.type === "INT96";
+  const key =
+    parquet.decimalAsString && decimal(element)
+      ? decimalKey
+      : parquet.timestampAsMicros && timestamp
+        ? timestampKey
+        : undefined;
+  const match = key ? exactMatcher(condition, key) : matches(condition);
   const ranges = await (async () => {
+    if (key) return [{ rowStart: 0, rowEnd: Number(parquet.metadata.num_rows) }];
     const groups = groupsFor(parquet.metadata, physical, condition);
     const values = equalTo(condition);
     return merged(
@@ -594,9 +646,21 @@ export const readWhere = async <T = Record<string, unknown>>(
   })();
   const wanted = columns && [column, ...columns.filter((c) => c !== column)];
   const rows = await Promise.all(
-    ranges.map((r) =>
-      readRows<Record<string, unknown>>(parquet, { ...r, ...(wanted ? { columns: wanted } : {}) }),
-    ),
+    ranges
+      .map((r) => ({
+        rowStart: Math.max(range.rowStart ?? 0, r.rowStart),
+        rowEnd: Math.min(range.rowEnd ?? Infinity, r.rowEnd),
+      }))
+      .filter((r) => r.rowStart < r.rowEnd)
+      .map((r) =>
+        readRows<Record<string, unknown>>(parquet, {
+          ...r,
+          ...(wanted ? { columns: wanted } : {}),
+        }),
+      ),
   );
-  return rows.flat().filter((row) => match(row[column])) as T[];
+  return rows.flat().filter((row) => {
+    const value = row[column];
+    return match(key && known(value) ? key(value) : value);
+  }) as T[];
 };

@@ -2,7 +2,7 @@ import { type FileMetaData, parquetSchema, type SchemaElement, type SchemaTree }
 import { isListLike, isMapLike } from "hyparquet/src/schema.js";
 import { FdlError } from "./repo.js";
 
-const decimal = (s: SchemaElement) =>
+export const decimal = (s: SchemaElement) =>
   s.converted_type === "DECIMAL" || s.logical_type?.type === "DECIMAL";
 
 // Parquet stores the unscaled integer as INT32, INT64 or big-endian two's complement.
@@ -89,3 +89,11 @@ export function exactDecimals(metadata: FileMetaData) {
   });
   return { metadata: { ...metadata, schema }, convert };
 }
+
+/** Normalize fixed-point literals to a common Iceberg scale for numeric comparison. */
+export const decimalKey = (value: unknown): bigint => {
+  if (typeof value !== "string" || !/^[+-]?\d{1,38}(?:\.\d{1,38})?$/.test(value))
+    throw new FdlError("expected an exact decimal string");
+  const [integer, fraction = ""] = value.split(".");
+  return BigInt(integer + fraction.padEnd(38, "0"));
+};

@@ -42,3 +42,9 @@ Each operation owns its signal. Connection setup ends after the catalog configur
 The default transport requests exactly the ranges supplied by the reader. With `coalesceRanges: true`, a Parquet handle batches cache misses until the next microtask. It sorts them by offset and combines non-overlapping reads with gaps up to 32 KiB, limiting a combined request to 2 MiB and three times the requested bytes. The transport validates the response before splitting it and caches only requested slices. The extra bytes in gaps can outweigh the benefit of fewer requests.
 
 Icebird 0.10.10 selects Bloom filters inside the scan after reading the footer. The transport cannot identify low-cardinality predicates from offsets alone. Keep the built-in policy until Icebird exposes a scan hook.
+
+## Predicting static metadata paths
+
+The read-only `icebergResolver(catalogUrl)` and SQL use the same pinned reader. Prediction defaults on for this resolver and off for SQL (`prefetchMetadata`). For a simple namespace and table, start bounded reads of `snap-1.avro` and `data.avro` alongside the table request. Use the bytes only for paths actually selected by Icebird. Other layouts may waste two reads. Large data manifests require a suffix request. A large list can require a size check and full read.
+
+The optional store wrapper `metadataCache()` retains up to 16 completed entries of at most 256 KiB for 30 seconds. Its keys include store identity and commit. Use one cache per access scope and a fresh wrapper per request. Predictions belong to that request. Connection-level validated table metadata and the normal Parquet range cache keep their existing lifetimes.

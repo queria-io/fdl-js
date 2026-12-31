@@ -17,14 +17,20 @@ export async function catalogAt(
   configSignal?: AbortSignal,
 ) {
   const base = url + "/v1/";
-  async function get(path: string, signal?: AbortSignal) {
-    const response = await request(base + path, { signal });
-    if (!response.ok)
-      throw new FdlError("Iceberg REST HTTP " + response.status + " reading " + path);
-    const body: unknown = parseIcebergJson(await response.text());
+  type Read = (url: string) => Promise<string | null>;
+  async function get(path: string, signal?: AbortSignal, read?: Read) {
+    const text = read ? await read(base + path) : await fetchText(path, signal);
+    if (text === null) throw new FdlError("Missing Iceberg table");
+    const body: unknown = parseIcebergJson(text);
     signal?.throwIfAborted();
     if (!record(body)) throw new FdlError("Invalid Iceberg REST response");
     return body;
+  }
+  async function fetchText(path: string, signal?: AbortSignal) {
+    const response = await request(base + path, { signal });
+    if (!response.ok)
+      throw new FdlError("Iceberg REST HTTP " + response.status + " reading " + path);
+    return response.text();
   }
   const { defaults = {}, overrides = {} } = await get("config", configSignal);
   if (!record(defaults) || !record(overrides)) throw new FdlError("Invalid catalog configuration");
@@ -35,7 +41,7 @@ export async function catalogAt(
   )
     throw new FdlError("Invalid catalog prefix");
   const tables = new Map<string, Metadata>();
-  return async (ref: string, signal?: AbortSignal) => {
+  return async (ref: string, signal?: AbortSignal, read?: Read) => {
     signal?.throwIfAborted();
     const cached = tables.get(ref);
     if (cached) return cached;
@@ -47,6 +53,7 @@ export async function catalogAt(
     const body = await get(
       (prefix ? prefix + "/" : "") + "namespaces/" + ns + "/tables/" + encodeURIComponent(table),
       signal,
+      read,
     );
     const metadata = body.metadata;
     if (!isTable(metadata)) throw new FdlError("Invalid Iceberg metadata for " + ref);

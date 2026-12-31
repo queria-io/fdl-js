@@ -17,6 +17,8 @@ function scoped(path: string, base: string) {
 export type RangeOptions = {
   /** Combine concurrent Parquet reads at the cost of extra bytes. Off by default. */
   coalesceRanges?: boolean;
+  /** Predict the static FDL manifest paths when loading a table. */
+  prefetchMetadata?: boolean;
 };
 
 export function transport(

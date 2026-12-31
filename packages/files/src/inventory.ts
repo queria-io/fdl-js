@@ -24,7 +24,7 @@ export async function inventory(store: Store, commit: string, name: string, fiel
   check(/^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(name));
   const [ns, table] = name.split(".");
   const text = await store.text(`rest/${commit}/v1/namespaces/${ns}/tables/${table}`);
-  check(text);
+  if (text === null) return null;
   const metadata: Parameters<typeof icebergManifestList>[0]["metadata"] =
     parseIcebergJson(text).metadata;
   const scope = `catalog/${commit}/${name}`;

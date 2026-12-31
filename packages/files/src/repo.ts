@@ -107,22 +107,32 @@ export const keyOf = (path: string, what: string): string => {
   return path;
 };
 
-// A synthetic root lets resolve() select versions in non-HTTP stores too.
-// Only this one, fixed key is exposed to the SDK, never global fetch.
+// A pinned index can have just the descriptor and no release list. A
+// listed commit must still go through the SDK's expiry and withdrawal checks.
 async function select(store: Store, version: string) {
+  const text = await store.text(LIST);
+  const listing: { resources: { "fdl:commit": string; path?: string }[] } =
+    text === null ? { resources: [] } : JSON.parse(text);
+  if (!Array.isArray(listing.resources)) throw new FdlError("Invalid version list");
+  if (
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(version) &&
+    !listing.resources.some((r) => r["fdl:commit"] === version)
+  ) {
+    return {
+      dataset: { commit: version, hash: undefined, id: undefined, version: undefined },
+      path: `datapackage-${version}.json`,
+      fallback: `commits/${version}.json`,
+    };
+  }
+  if (!text) throw new NotFoundError(LIST);
   const { resolve, ExpiredError: Withdrawn } = await import("@queria-io/fdl");
+  // Only expose the already fetched list. The SDK never connects to this URL.
   const root = "https://store.invalid/";
-  let listing: { id?: string; resources: { "fdl:commit": string; path?: string }[] } = {
-    resources: [],
-  };
   try {
     const dataset = await resolve(root, {
       version,
       fetch: async (url) => {
         if (url !== root + LIST) throw new FdlError("Expected a published version");
-        const text = await store.text(LIST);
-        if (!text) throw new NotFoundError(LIST);
-        listing = JSON.parse(text);
         return new Response(text);
       },
     });
@@ -132,7 +142,7 @@ async function select(store: Store, version: string) {
       `datapackage-${commit}.json`;
     if (path !== `datapackage-${commit}.json` && path !== `commits/${commit}.json`)
       throw new FdlError("Invalid manifest path");
-    return { dataset, path };
+    return { dataset, path, fallback: undefined };
   } catch (e) {
     if (e instanceof Withdrawn) throw new ExpiredError(e.message);
     throw e;
@@ -148,8 +158,8 @@ export async function open(
   rev = "latest",
   tables?: readonly string[],
 ): Promise<Version> {
-  const { dataset, path } = await select(store, rev);
-  const text = await store.text(path);
+  const { dataset, path, fallback } = await select(store, rev);
+  const text = (await store.text(path)) ?? (fallback ? await store.text(fallback) : null);
   if (!text) throw new NotFoundError(path);
   if (dataset.hash) {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -170,15 +180,37 @@ export async function open(
   const names = tables && new Set(tables.map(qualified));
   const missing = manifest.resources.filter(
     (r) =>
-      r.type === "table" &&
-      r["fdl:files"] === undefined &&
+      ((r.type === "table" && r["fdl:files"] === undefined) ||
+        r["fdl:files"]?.some((f) => f.deletes)) &&
       (!names || names.has(qualified(r.name))),
   );
   for (let i = 0; i < missing.length; i += 4)
     await Promise.all(
       missing.slice(i, i + 4).map(async (r) => {
         const name = qualified(r.name);
-        index.set(name, await inventory(store, dataset.commit, name, r.schema?.fields ?? []));
+        const legacy = r["fdl:files"];
+        const active = await inventory(store, dataset.commit, name, r.schema?.fields ?? []);
+        if (!active) {
+          if (legacy) return; // An older mirror may have only position-delete Parquet.
+          throw new FdlError("Missing catalog table " + name);
+        }
+        if (legacy) {
+          const byKey = new Map(active.map((f) => [f.key, f]));
+          if (
+            legacy.length !== active.length ||
+            legacy.some((f) => {
+              const file = byKey.get(f.path);
+              return (
+                !file ||
+                f.bytes !== file.bytes ||
+                f.rows !== file.rows ||
+                (f.deletes?.rows ?? 0) !== (file.deleted?.size ?? 0)
+              );
+            })
+          )
+            throw new FdlError("Catalog disagrees with manifest for " + name);
+        }
+        index.set(name, active);
       }),
     );
   return {
@@ -231,7 +263,7 @@ export const tableFiles = (version: Version, table: string): DataFile[] | undefi
   const found = tableOf(version, table);
   if (!found) return undefined;
   const columns = (found.schema?.fields ?? []).map((f) => column(f, ""));
-  if (!Array.isArray(found["fdl:files"])) {
+  if (version.inventory?.has(qualified(table)) || !Array.isArray(found["fdl:files"])) {
     const files = version.inventory?.get(qualified(table));
     if (!files) throw new FdlError("File inventory not loaded for " + table);
     return files.map((f) => ({ ...f, columns }));

@@ -77,7 +77,9 @@ const converter = (node: SchemaTree): Convert | undefined => {
 };
 
 /** Read physical values instead of rounding to number. Leave the shared footer unchanged. */
-export function exactDecimals(metadata: FileMetaData) {
+export function exactDecimals(
+  metadata: FileMetaData,
+): { metadata: FileMetaData; convert: Convert | undefined } | undefined {
   if (!metadata.schema.some(decimal)) return;
   const convert = converter(parquetSchema(metadata));
   const schema = metadata.schema.map((s) => {

@@ -1,142 +1,84 @@
 import { expect, it } from "vitest";
-import type { ColumnChunk, ParquetScanOptions } from "hyparquet";
-import { lazyRanges, mergeRanges, planScan } from "../src/ranges.js";
+import { transport } from "../src/transport.js";
+import { batchRanges } from "../src/ranges.js";
 
-function options(count?: bigint): ParquetScanOptions {
-  const chunk = (name: string, start: bigint): ColumnChunk => ({
-    file_offset: 0n,
-    meta_data: {
-      path_in_schema: [name],
-      type: "INT32",
-      codec: "SNAPPY",
-      encodings: ["PLAIN"],
-      num_values: 32768n,
-      total_uncompressed_size: 131072n,
-      total_compressed_size: 8192n,
-      data_page_offset: start + 100n,
-      dictionary_page_offset: start,
-      statistics: { distinct_count: count },
-      bloom_filter_offset: 800000n,
-      bloom_filter_length: 80,
-    },
-  });
-  return {
-    file: {
-      byteLength: 1000000,
-      slice: async (start, end) => new ArrayBuffer((end ?? 1000000) - start),
-    },
-    columns: ["a", "b"],
-    pruningFilter: { a: { $eq: 3 } },
-    useBloomFilters: true,
-    metadata: {
-      num_rows: 32768n,
-      version: 1,
-      metadata_length: 500,
-      schema: [],
-      row_groups: [
-        {
-          num_rows: 32768n,
-          total_byte_size: 262144n,
-          columns: [chunk("a", 100n), chunk("b", 12100n)],
-        },
-      ],
-    },
+const root = "https://example.org/lake/";
+function setup(coalesceRanges?: boolean, path = "data.parquet") {
+  const calls: string[] = [];
+  const fetch = async (_url: string, init?: RequestInit) => {
+    const range = new Headers(init?.headers).get("range") ?? "";
+    calls.push(range);
+    const [start, end] = range.slice(6).split("-").map(Number);
+    const bytes = Uint8Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    return new Response(bytes, {
+      status: 206,
+      headers: { "content-range": range.replace("=", " ") + "/1000000" },
+    });
   };
+  const io = transport(root, { fetch, coalesceRanges });
+  return { calls, open: () => io.reader(root + path, 1000000) };
 }
 
-it("skips only the dense predicate's Bloom read and shares its range with the projection", async () => {
-  const input = options(32n);
-  const calls: number[][] = [];
-  input.file.slice = async (start, end = 1000000) => {
-    calls.push([start, end]);
-    return Uint8Array.from({ length: end - start }, (_, i) => start + i).buffer;
-  };
-  const result = planScan(input);
-  const columns = result.metadata?.row_groups[0].columns;
-  expect(columns?.[0].meta_data?.bloom_filter_offset).toBeUndefined();
-  expect(columns?.[1].meta_data?.bloom_filter_offset).toBe(800000n);
-  expect(input.metadata?.row_groups[0].columns[0].meta_data?.bloom_filter_offset).toBe(800000n);
-  expect(result.pruningFilter).toBe(input.pruningFilter);
-  expect(calls).toEqual([]);
-  const [a, b] = await Promise.all([result.file.slice(100, 8292), result.file.slice(12100, 20292)]);
-  expect(calls).toEqual([[100, 20292]]);
-  expect(new Uint8Array(a)[0]).toBe(100);
+it.each([undefined, false, true])("coalesces only on explicit opt-in (%s)", async (enabled) => {
+  const { calls, open } = setup(enabled);
+  const file = await open();
+  const [b, a] = await Promise.all([file.slice(12100, 20292), file.slice(100, 8292)]);
+  expect(calls).toEqual(enabled ? ["bytes=100-20291"] : ["bytes=12100-20291", "bytes=100-8291"]);
+  expect(a.byteLength).toBe(8192);
+  expect(b.byteLength).toBe(8192);
+  expect(new Uint8Array(a)[8191]).toBe(8291 % 256);
   expect(new Uint8Array(b)[0]).toBe(12100 % 256);
-  await result.file.slice(30000, 31000);
-  expect(calls.at(-1)).toEqual([30000, 31000]);
+  new Uint8Array(a).fill(0);
+  expect(new Uint8Array(await (await open()).slice(100, 8292))[0]).toBe(100);
+  expect(calls).toHaveLength(enabled ? 1 : 2);
 });
 
-it.each([undefined, 0n, 65n, 3000n])(
-  "keeps sparse or uncertain scans independent (%s)",
-  (count) => {
-    const input = options(count);
-    const result = planScan(input);
-    expect(result.file).toBe(input.file);
-    expect(result.metadata?.row_groups[0].columns[0].meta_data?.bloom_filter_offset).toBe(800000n);
-  },
-);
-
-it("respects page indexes and small files", () => {
-  const input = options(5n);
-  const chunk = input.metadata?.row_groups[0].columns[0];
-  if (!chunk) throw Error("missing test column");
-  chunk.offset_index_offset = 15000n;
-  expect(planScan(input).file).toBe(input.file);
-  const small = { ...input, file: { ...input.file, byteLength: 1024 } };
-  expect(planScan(small)).toBe(small);
+it("leaves manifests, sequential reads and independent handles alone", async () => {
+  const manifest = setup(true, "data.avro");
+  const avro = await manifest.open();
+  await Promise.all([avro.slice(0, 5), avro.slice(6, 10)]);
+  expect(manifest.calls).toHaveLength(2);
+  const { calls, open } = setup(true);
+  const one = await open(),
+    two = await open();
+  await Promise.all([one.slice(0, 5), two.slice(6, 10)]);
+  await one.slice(10, 20);
+  await one.slice(21, 30);
+  expect(calls).toHaveLength(4);
 });
 
-it("bounds both absolute and relative excess bytes", () => {
-  const pair = (gap: number, size: number) =>
-    mergeRanges([
-      { start: 0, end: size },
-      { start: size + gap, end: 2 * size + gap },
-    ]);
-  expect(pair(32768, 8192)).toHaveLength(1);
-  expect(pair(32769, 9000)).toHaveLength(2);
-  expect(pair(500, 100)).toHaveLength(2);
-  expect(pair(1, 1048576)).toHaveLength(2);
+it("bounds gaps, span and cumulative excess bytes", async () => {
+  const calls: number[][] = [];
+  const slice = batchRanges(async (start, end) => {
+    calls.push([start, end]);
+    return new ArrayBuffer(end - start);
+  });
+  const pair = async (gap: number, size: number) => {
+    calls.length = 0;
+    await Promise.all([slice(0, size), slice(size + gap, 2 * size + gap)]);
+    return calls.length;
+  };
+  expect(await pair(32768, 8192)).toBe(1);
+  expect(await pair(32769, 9000)).toBe(2);
+  expect(await pair(500, 100)).toBe(2);
+  expect(await pair(1, 1048576)).toBe(2);
+  calls.length = 0;
+  await Promise.all([slice(0, 10), slice(50, 60), slice(100, 110)]);
+  expect(calls).toEqual([
+    [0, 60],
+    [100, 110],
+  ]);
 });
 
-it("propagates failed range reads", async () => {
-  const file = lazyRanges(
-    {
-      byteLength: 500,
-      slice: async () => {
-        throw Error("offline");
-      },
-    },
-    [{ start: 0, end: 400 }],
-  );
-  await expect(file.slice(1, 5)).rejects.toThrow("offline");
-});
-
-it("decides separately for each group and keeps the original plan outside equality filters", () => {
-  const input = options(32n);
-  const sparse = options(3200n).metadata?.row_groups[0];
-  if (!input.metadata || !sparse) throw Error("missing test metadata");
-  input.metadata.row_groups.push(sparse);
-  input.metadata.num_rows += sparse.num_rows;
-  const planned = planScan(input);
-  expect(
-    planned.metadata?.row_groups.map((g) => g.columns[0].meta_data?.bloom_filter_length),
-  ).toEqual([undefined, 80]);
-  const range = { ...input, pruningFilter: { a: { $gt: 2 } } };
-  expect(planScan(range)).toBe(range);
-});
-
-it("does not enlarge a partial read of an unmerged oversized column", async () => {
-  const requests: number[] = [];
-  const file = lazyRanges(
-    {
-      byteLength: 3000000,
-      slice: async (start, end = 3000000) => {
-        requests.push(end - start);
-        return new ArrayBuffer(end - start);
-      },
-    },
-    [{ start: 0, end: 3000000 }],
-  );
-  await file.slice(0, 100);
-  expect(requests).toEqual([100]);
+it("rejects the whole group on a bad response and retries on the next read", async () => {
+  let calls = 0;
+  const io = transport(root, {
+    coalesceRanges: true,
+    fetch: async () => new Response(new Uint8Array(++calls === 1 ? 3 : 10), { status: 206 }),
+  });
+  const file = await io.reader(root + "data.parquet", 100);
+  const read = () => Promise.allSettled([file.slice(0, 4), file.slice(6, 10)]);
+  expect((await read()).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+  expect((await read()).map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+  expect(calls).toBe(2);
 });

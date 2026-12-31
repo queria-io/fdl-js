@@ -29,6 +29,8 @@ Consume a result once with `toArray()`, `toColumns()` or `for await (const batch
 
 Reuse the connection for repeated queries. Each pinned dataset reader retains table metadata, Avro objects and up to 4 MiB (1,024 entries) of other byte ranges in memory. SQL runs again on each call. Use a separate connection per user and reopen when permissions or credentials change. In Workers, reuse the connection within one request.
 
+By default each requested range is read separately. To trade extra bytes for fewer requests, use `connect(url, { coalesceRanges: true })` or `connectCatalog(url, { coalesceRanges: true })`. For multiple packages set the option on each source that should use it. Only concurrent reads on the same Parquet file handle can combine. Sequential reads and Icebird's Bloom filter policy stay unchanged.
+
 For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
 
 ## Join datasets

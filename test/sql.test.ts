@@ -382,3 +382,16 @@ it("reuses the snapshot for changed filters and revalidates on reconnect", async
   await (await reopened.query(sql + "9")).toArray();
   expect(keys.slice(count).some((key) => key.endsWith(".parquet"))).toBe(true);
 });
+
+it("keeps deletes and filtering intact with range coalescing enabled", async () => {
+  serve();
+  const options = { token: "test", coalesceRanges: true };
+  const db = await connect(root, options);
+  const pinned = await connectCatalog(db.catalogUrl, options);
+  const multi = await connect({ lake: { url: root, ...options } });
+  for (const connection of [db, pinned, multi]) {
+    const table = connection === multi ? "lake.main.gone" : "main.gone";
+    const result = await connection.query(`SELECT i FROM "${table}" WHERE i < 7 ORDER BY i`);
+    expect((await result.toArray()).map((r) => Number(r.i))).toEqual([5, 6]);
+  }
+});

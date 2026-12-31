@@ -1,1 +1,0 @@
-export { icebergDataSource } from "icebird";

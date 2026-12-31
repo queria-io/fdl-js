@@ -30,7 +30,7 @@
     "tag": "latest"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/link.mjs",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "prepack": "pnpm build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -32,3 +32,11 @@ The router validates aliases before table reads. Each table uses its own catalog
 ## Repeated reads
 
 Each pinned catalog keeps validated table metadata and Icebird's Avro cache. One GET supplies both the bytes and length of a manifest list of unknown size. A separate least-recently-used cache keeps at most 4 MiB and 1,024 non-Avro ranges per reader. Keys include the scoped URL, file size and exact byte interval. Readers copy the bytes before reuse. Failures and oversized ranges do not enter the cache. SQL runs on every call, including after a filter change. Concurrent misses can still issue separate requests.
+
+## HTTP reads in an Icebird scan
+
+For projected equality and IN scans over files larger than 512 KiB, inspect the Parquet footer per row group. Omit the optional Bloom lookup for a predicate column when its recorded distinct count is 1–64 and there are at least 32 rows per distinct value. A low count does not prove that a value occurs. Statistics, page indexes, delete handling and row predicates still apply. Missing or high counts retain the regular Bloom policy.
+
+For these dense scans, combine nearby projected column chunks within one row group on demand. Leave sparse scans, nested projections and projections with offset indexes on the original range path. Limit gaps to 32 KiB and merged spans to 2 MiB and three times the total projected chunk size. A scan retains up to four recent span promises. These limits concern planned ranges. Actual bytes may increase when later columns go unused. Exact decimal and timestamp scans keep their separate reader.
+
+Icebird 0.10.10 has no scan injection option. The build redirects imports in local copies of its data source and reader, preserving the upstream license. Tests use the same adapter. Recheck the adapter on dependency upgrades and remove it when a scan hook is available.

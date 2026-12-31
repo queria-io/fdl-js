@@ -1,4 +1,5 @@
-import { cachingResolver, icebergDataSource } from "icebird";
+import { cachingResolver } from "icebird";
+import { icebergDataSource } from "./linked.js";
 import { executeSql, extractTables, parseSql } from "squirreling";
 import { catalogAt } from "./catalog.js";
 import { exactSource } from "./physical.js";

@@ -106,6 +106,44 @@ function comparison(
   };
 }
 
+// Ordinals refer to the candidate stream, not the unpruned table. Replay the same
+// request for ranking and gathering: changing the projection alone can enable
+// Icebird's constant-file shortcut and change which rows are skipped. Icebird
+// defers the actual column reads. The residual is checked once in build().
+function candidates(source: PreparableDataSource, filter: ExprNode): PreparableDataSource {
+  const fields = source.schema.fields;
+  const positions = new Map(fields.map((f, i) => [f.id, i]));
+  return {
+    schema: source.schema,
+    prepareScan({ columns }) {
+      const slots = columns.map(({ field }) => {
+        const i = positions.get(field);
+        if (i === undefined) throw new FdlError("Unknown sort scan field");
+        return i;
+      });
+      const scan = source.prepareScan({
+        filter,
+        columns: fields.map(({ id }) => ({
+          field: id,
+          phase: 0,
+          purpose: "output",
+          mode: "deferred",
+        })),
+      });
+      return {
+        schema: { fields: slots.map((i) => fields[i]) },
+        properties: scan.properties,
+        residual: scan.residual,
+        async *batches(options) {
+          for await (const batch of scan.batches(options)) {
+            yield { selection: batch.selection, columns: slots.map((i) => batch.columns[i]) };
+          }
+        },
+      };
+    },
+  };
+}
+
 // Keep logical scan ordinals, never batches, file handles or a previous signal.
 async function build(
   source: PreparableDataSource,
@@ -134,8 +172,7 @@ async function build(
   for await (const batch of scan.batches({ signal })) {
     signal?.throwIfAborted();
     const size = selectedRowCount(batch.selection);
-    if (batch.selection.type !== "all")
-      throw new FdlError("Unexpected selection in unfiltered scan");
+    if (batch.selection.type !== "all") throw new FdlError("Unexpected selection in sort scan");
     const predicate = filter
       ? await readBatchColumn({ batch, columnIndex: fields.length - 1, signal })
       : undefined;
@@ -174,7 +211,8 @@ async function build(
     }
   }
   signal?.throwIfAborted();
-  if (base !== count) throw new FdlError("Unexpected sort key row count");
+  if (base > count || (!filter && base !== count))
+    throw new FdlError("Unexpected sort key row count");
   const ascending = ordinals.subarray(0, matched);
   ascending.sort((a, b) => {
     if (!valid[a] || !valid[b]) return valid[b] - valid[a];
@@ -231,7 +269,7 @@ function pageSource(
             while (next < rows.length && rows[positions[next]] < base + size) next++;
             if (next > start) {
               if (batch.selection.type !== "all")
-                throw new FdlError("Unexpected selection in unfiltered scan");
+                throw new FdlError("Unexpected selection in sort scan");
               const targets = positions.slice(start, next);
               const indices = Uint32Array.from(targets, (p) => rows[p] - base);
               const selection = { type: "indices" as const, indices, length: size };
@@ -308,9 +346,10 @@ export async function rankedPage(
   if (kind !== "int" && kind !== "long" && kind !== "string") return;
   const filter = statement.where ? comparison(statement.where, source, metadata) : undefined;
   if (statement.where && !filter) return;
+  const stream = statement.where ? candidates(source, statement.where) : source;
   let index = cache.index;
   if (!index || index.table !== table || index.field !== field.id || index.filter !== filter?.key) {
-    index = await build(source, table, field.id, kind, count, cache.bytes, filter, signal);
+    index = await build(stream, table, field.id, kind, count, cache.bytes, filter, signal);
     signal?.throwIfAborted();
     if (!index) return;
     cache.index = index;
@@ -322,7 +361,7 @@ export async function rankedPage(
     rows.push(order[rank]);
   }
   return {
-    source: pageSource(source, index, rows),
+    source: pageSource(stream, index, rows),
     query: { ...statement, where: undefined, orderBy: [], limit: undefined, offset: undefined },
   };
 }

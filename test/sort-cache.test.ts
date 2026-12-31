@@ -165,3 +165,40 @@ it.each<[Kind, SqlPrimitive[], string]>([
     );
   }
 });
+
+it("replays the same pruned candidate positions across projections without rereading keys", async () => {
+  const { source, metadata, reads } = fixture([0, 1, 2, 7, 1, null, 0, 1, 0, 3, 1, 6], "int");
+  const raw = source.prepareScan;
+  const pruned: PreparableDataSource = {
+    ...source,
+    prepareScan(request) {
+      // Simulate skipping groups before and between matches, leaving false positives.
+      expect(request.filter).toMatchObject({ type: "binary", op: ">=" });
+      expect(request.columns.map((d) => [d.field, d.mode])).toEqual([
+        [0, "deferred"],
+        [1, "deferred"],
+      ]);
+      const scan = raw(request);
+      return {
+        ...scan,
+        async *batches(options) {
+          let group = 0;
+          for await (const batch of scan.batches(options)) {
+            if (group++ % 2 === 1) yield batch;
+          }
+        },
+      };
+    },
+  };
+  const cache = sortCache(1024);
+  async function run(projection: string, order: string, offset: number) {
+    const query = `SELECT ${projection} FROM t WHERE k >= 3 ORDER BY k ${order} LIMIT 2 OFFSET ${offset}`;
+    const page = await rankedPage(cache, parseSql({ query }), "t", metadata, pruned);
+    if (!page) throw Error("not cached");
+    return collect(executeSql({ tables: { t: page.source }, query: page.query }));
+  }
+  expect(await run("id", "ASC", 0)).toEqual([{ id: 9 }, { id: 11 }]);
+  expect(await run("k,id", "ASC", 2)).toEqual([{ k: 7, id: 3 }]);
+  expect(await run("id", "DESC", 0)).toEqual([{ id: 3 }, { id: 11 }]);
+  expect(reads.filter((field) => field === 0)).toHaveLength(2);
+});

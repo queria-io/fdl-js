@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { FdlError } from "../../../src/index.js";
+import { FdlError } from "../src/index.js";
 import { transport } from "../src/transport.js";
 
 const root = "https://example.org/dataset/";
@@ -7,7 +7,7 @@ const url = root + "data.parquet";
 it("uses the injected transport for catalog requests, HEAD and bounded Range reads", async () => {
   const calls: string[] = [];
   const fetch = async (path: string, init?: RequestInit) => {
-    expect(init?.redirect).toBe("error");
+    expect(init?.redirect).toBe("manual");
     const headers = new Headers(init?.headers);
     expect(headers.get("Authorization")).toBe("Bearer test");
     calls.push((init?.method ?? "GET") + " " + path);

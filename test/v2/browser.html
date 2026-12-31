@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FDL SQL browser check</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <pre id="result">Running…</pre>
+    <script type="module">
+      const output = document.querySelector("#result");
+      try {
+        const { check } = await import("./check.mjs");
+        const result = await check();
+        output.textContent = "PASS\n" + JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.textContent = "FAIL\n" + (error.stack ?? String(error));
+        throw error;
+      }
+    </script>
+  </body>
+</html>

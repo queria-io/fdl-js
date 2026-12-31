@@ -117,46 +117,14 @@ it("fails closed on denied access", async () => {
   await expect(resolve(root, { version: commit })).rejects.toThrow("403");
 });
 
-it("uses injected fetch and the listed commits path by version or ID", async () => {
-  const path = "commits/" + commit + ".json";
-  const legacy = { ...manifest, $schema: "https://fdl.queria.io/profiles/2/datapackage.json" };
-  const external = vi.fn(async () => {
-    throw new Error("global fetch must not be used");
-  });
-  vi.stubGlobal("fetch", external);
-  for (const version of ["2.0.1", commit]) {
-    const injected = vi.fn(async (url: string, init?: RequestInit) => {
-      expect(init?.redirect).toBe("manual");
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer example");
-      if (url === root + "datapackage.json")
-        return Response.json({ resources: [{ ...last, path, hash: hash(legacy) }] });
-      if (url === root + path) return Response.json(legacy);
-      throw new Error("unexpected URL");
-    });
-    const dataset = await resolve(root, { version, fetch: injected, token: "example" });
-    expect(injected).toHaveBeenCalledTimes(1);
-    expect(await dataset.describe()).toEqual(legacy);
-    expect(injected).toHaveBeenCalledTimes(2);
-  }
-  expect(external).not.toHaveBeenCalled();
-});
-
-it("finds unpublished legacy commits only after 404s", async () => {
-  const calls: string[] = [];
-  const dataset = await resolve(root, {
-    version: commit,
-    fetch: async (url) => {
-      calls.push(url.slice(root.length));
-      if (url === root + "commits/" + commit + ".json")
-        return Response.json({
-          ...manifest,
-          $schema: "https://fdl.queria.io/profiles/2/datapackage.json",
-        });
-      return new Response(null, { status: 404 });
-    },
-  });
-  expect((await dataset.describe())["fdl:commit"]).toBe(commit);
-  expect(calls).toEqual(["datapackage.json", last.path, "commits/" + commit + ".json"]);
+it("never falls back to commits/ when a v2 description is missing", async () => {
+  const fetch = serve({ resources: [{ ...last, path: "commits/" + commit + ".json" }] }, null);
+  const db = await resolve(root, { fetch });
+  await expect(db.describe()).rejects.toThrow(/404/);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    root + "datapackage.json",
+    root + last.path,
+  ]);
 });
 
 it("does not retry an unauthorized, withdrawn or expired description at an alternate URL", async () => {
@@ -244,18 +212,6 @@ it("requires a valid digest for published descriptions and checks dataset identi
   expect(fetch).toHaveBeenCalledTimes(1);
   serve({ ...list, id: commit });
   await expect((await resolve(root)).describe()).rejects.toThrow("dataset ID mismatch");
-});
-
-it("reports the actual manifest URL after a 404 fallback", async () => {
-  const fetch = serve({
-    resources: [{ ...last, path: "commits/" + commit + ".json", "fdl:catalog": undefined }],
-  });
-  const data = await resolve(root);
-  expect(data.catalogUrl).toBe(root + "rest/" + commit);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  await data.describe();
-  expect(data.manifestUrl).toBe(root + last.path);
-  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it("keeps a description without table paths pinned when a new release appears", async () => {

@@ -1,6 +1,6 @@
 import { tokenizeSql, asyncRow, type QueryResults, type SqlPrimitive } from "squirreling";
 import { fixed } from "./decimal.js";
-import { FdlError } from "../../../src/repo.js";
+import { FdlError } from "./repo.js";
 import type { Metadata } from "./catalog.js";
 
 type FieldType = Metadata["schemas"][number]["fields"][number]["type"];

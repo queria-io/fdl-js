@@ -12,3 +12,4 @@ export {
   FdlError,
   ExpiredError,
 } from "./repo.js";
+export { connect, connectCatalog, type SqlResult, type ColumnData, type Columns } from "./sql.js";

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { connect } from "../src/sql.js";
-import { FdlError } from "../../../src/index.js";
+import { connect, connectCatalog } from "../src/sql.js";
+import { FdlError } from "../src/index.js";
 
 const root = "https://example.org/lake/";
 function serve(rewrite?: (key: string, data: Buffer) => Buffer, fixtureDir = "rest-repo") {
@@ -10,14 +10,12 @@ function serve(rewrite?: (key: string, data: Buffer) => Buffer, fixtureDir = "re
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
     const path = String(input);
     expect(path.startsWith(root)).toBe(true);
-    expect(init.redirect).toBe(path.startsWith(root + "datapackage") ? "manual" : "error");
+    expect(init.redirect).toBe("manual");
     const headers = new Headers(init.headers);
     expect(headers.get("authorization")).toBe("Bearer test");
     const key = path.slice(root.length);
     keys.push(key);
-    const file = await readFile(
-      new URL("../../../test/fixture/" + fixtureDir + "/" + key, import.meta.url),
-    );
+    const file = await readFile(new URL("./fixture/" + fixtureDir + "/" + key, import.meta.url));
     const data = rewrite?.(key, file) ?? file;
     if (init.method === "HEAD")
       return new Response(null, { headers: { "content-length": String(data.length) } });
@@ -165,7 +163,7 @@ it("reads safe columns even with a precision-sensitive sibling", async () => {
 });
 /** The ids DuckDB answers for each condition, as a bit per id in hexadecimal */
 const reference: { where: string; ids: string }[] = JSON.parse(
-  readFileSync(new URL("../../../test/fixture/precise/reference.json", import.meta.url), "utf8"),
+  readFileSync(new URL("./fixture/precise/reference.json", import.meta.url), "utf8"),
 );
 const idsOf = (hex: string) => {
   const bits = BigInt(`0x${hex}`);
@@ -264,4 +262,22 @@ it.each([
   "SELECT id FROM \"main.precise\" WHERE stamp = timestamp '2026-02-29'",
 ])("fails closed on %s", async (sql) => {
   await expect(select(sql)).rejects.toThrow(FdlError);
+});
+
+it("rejects a moving catalog before authenticating", async () => {
+  const keys = serve();
+  await expect(connectCatalog(root + "rest/latest", { token: "test" })).rejects.toThrow(/pinned/);
+  expect(keys).toEqual([]);
+});
+
+it("rejects a table from another commit of the same package", async () => {
+  const keys = serve((key, data) => {
+    const commit = key.split("/")[1];
+    return commit && key.endsWith("/tables/gone")
+      ? Buffer.from(data.toString().replaceAll(commit, "01a2c9e9-c0f9-76b3-a17b-e9c68eb37c54"))
+      : data;
+  });
+  const db = await connect(root, { token: "test" });
+  await expect(db.query('SELECT i FROM "main.gone"')).rejects.toThrow(/outside pinned commit/);
+  expect(keys.some((key) => key.endsWith(".avro"))).toBe(false);
 });

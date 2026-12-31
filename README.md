@@ -1,6 +1,33 @@
 # @queria-io/fdl
 
-Resolve an [FDL](https://github.com/queria-io/fdl) package version and its direct dependencies to pinned Iceberg REST catalog URLs. The SDK has no runtime dependencies. Choose an Iceberg client to read the tables.
+Run read-only SQL over a version of an [FDL](https://github.com/queria-io/fdl) package. Icebird reads Iceberg tables and Squirreling executes SQL in JavaScript. The SDK does not require a database server or DuckDB-Wasm.
+
+## Query a snapshot
+
+Replace the illustrative URL with an FDL v2 package root. The [runnable example](test/v2/README.md) supplies the same tables locally.
+
+```ts
+import { connect, connectCatalog } from "@queria-io/fdl";
+
+const db = await connect("https://example.org/lake/", { version: "1.0.0" });
+const result = await db.query(`
+  SELECT s.region, SUM(t.amount) AS total, COUNT(*) AS orders
+  FROM "main.sales" t JOIN "main.shops" s ON t.shop_id = s.id
+  WHERE t.amount >= 10
+  GROUP BY s.region ORDER BY total DESC LIMIT 2
+`);
+console.log(db.version, db.commit, await result.toArray());
+
+// Save db.catalogUrl to reopen this snapshot without checking the release list.
+const pinned = await connectCatalog(db.catalogUrl);
+console.log(await (await pinned.query('SELECT n FROM "main.blank"')).toArray());
+```
+
+Quote each schema and table together. All tables use one commit. A connection opened without a version stays on its original release when a newer release appears. Reconnect to refresh. Direct catalog access requires a trusted FDL URL ending in `/rest/<commit>` and skips release status and package hash checks.
+
+Consume a result once with `toArray()`, `toColumns()` or `for await (const batch of result.batches())`. SQL support follows Squirreling. Exact comparisons use integer decimals and epoch microseconds. Projected decimals are fixed-point strings and projected timestamps are JavaScript Dates with millisecond precision. Unsupported operations on exact columns, including SUM and AVG, throw. Integer columns may return bigint.
+
+For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
 
 ## Resolve a package
 
@@ -9,9 +36,9 @@ Install with `npm install @queria-io/fdl`. Version 0.36.0 removes the low-level 
 ```ts
 import { resolve, versions } from "@queria-io/fdl";
 
-const url = "https://data.queria.io/datasets/queria/reinfolib/";
+const url = "https://example.org/lake/";
 const dataset = await resolve(url, {
-  version: "^1.4",
+  version: "^1.0",
 });
 console.log(dataset.version, dataset.commit, dataset.catalogUrl);
 
@@ -24,7 +51,7 @@ console.log(await versions(url));
 
 Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Select a numeric release (`1.4.2`), a UUIDv7 commit, or a range. Supported ranges include `*`, `^1.4`, `~1.4`, `=1.4.2` and comparisons joined by commas or spaces (`>=1.4.0, <2`). The highest available matching version wins. For example, `^0.3.1` stops before 0.4.0. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
 
-Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions support `datapackage-<commit>.json` and `commits/<commit>.json`. Only a 404 triggers the alternate path. On success, `manifestUrl` reflects the path used.
+Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions use `datapackage-<commit>.json`.
 
 For a listed release, the SDK checks the SHA-256 of the description bytes against the release entry before parsing JSON. A missing digest or mismatch prevents reading the description. This requires Web Crypto (HTTPS or localhost in browsers). Use a trusted source for the release list. An unlisted commit has no reference hash, so the SDK checks its metadata and exposes `hash` as undefined. The SDK never downloads data files for verification.
 
@@ -53,13 +80,11 @@ const table = await restCatalogLoadTable(catalog, { namespace: "real_estate", ta
 console.log(table.metadata.location);
 ```
 
-For private packages, pass `{ token, fetch }` to `resolve()` as needed. The fetch function receives the absolute URL and RequestInit. Preserve headers and reject redirects. Use HTTPS for credentials. The token applies only to package requests. Configure access separately in your Iceberg client.
-
 ## Migration and development
 
-Version 0.36.0 exports only the root entry point. Replace the former SQL subpath or low-level readers with a separate Iceberg client. Precision, filters, deletion handling and result formats depend on that client. Validate decimal and timestamp behavior before migrating. SQL OFFSET does not identify physical row positions. Keep position indexes tied to their exact snapshot and data files.
+Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [multiple-catalog experiment](experiments/sql/README.md) remains separate.
 
-Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`.
+Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm test:v2` and `bash test/pack.sh`. The last command installs a packed copy in a temporary directory.
 
 ## Staging a release
 

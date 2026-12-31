@@ -1,0 +1,119 @@
+{
+  "queries": [
+    {
+      "sql": "SELECT id, region FROM \"main.shops\" ORDER BY id",
+      "first": [
+        {
+          "id": 1,
+          "region": "North"
+        },
+        {
+          "id": 2,
+          "region": "South"
+        },
+        {
+          "id": 3,
+          "region": "West"
+        }
+      ],
+      "second": [
+        {
+          "id": 1,
+          "region": "East"
+        },
+        {
+          "id": 2,
+          "region": "South"
+        },
+        {
+          "id": 3,
+          "region": "West"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT id, shop_id, amount FROM \"main.sales\" ORDER BY id",
+      "first": [
+        {
+          "id": 1,
+          "shop_id": 1,
+          "amount": 30
+        },
+        {
+          "id": 3,
+          "shop_id": 2,
+          "amount": 20
+        },
+        {
+          "id": 4,
+          "shop_id": 1,
+          "amount": 10
+        },
+        {
+          "id": 5,
+          "shop_id": 2,
+          "amount": 5
+        },
+        {
+          "id": 6,
+          "shop_id": 3,
+          "amount": 15
+        }
+      ],
+      "second": [
+        {
+          "id": 3,
+          "shop_id": 2,
+          "amount": 20
+        },
+        {
+          "id": 4,
+          "shop_id": 1,
+          "amount": 10
+        },
+        {
+          "id": 5,
+          "shop_id": 2,
+          "amount": 5
+        },
+        {
+          "id": 6,
+          "shop_id": 3,
+          "amount": 15
+        }
+      ]
+    },
+    {
+      "sql": "SELECT n FROM \"main.blank\"",
+      "first": [],
+      "second": []
+    },
+    {
+      "sql": "SELECT s.region, SUM(t.amount) AS total, COUNT(*) AS orders FROM \"main.sales\" t JOIN \"main.shops\" s ON t.shop_id = s.id WHERE t.amount >= 10 GROUP BY s.region ORDER BY total DESC LIMIT 2",
+      "first": [
+        {
+          "region": "North",
+          "total": 40,
+          "orders": 2
+        },
+        {
+          "region": "South",
+          "total": 20,
+          "orders": 1
+        }
+      ],
+      "second": [
+        {
+          "region": "South",
+          "total": 20,
+          "orders": 1
+        },
+        {
+          "region": "West",
+          "total": 15,
+          "orders": 1
+        }
+      ]
+    }
+  ]
+}

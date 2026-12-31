@@ -7,13 +7,7 @@ settings:
 importers:
 
   .:
-    devDependencies:
-      '@cloudflare/workers-types':
-        specifier: ^5.20261101.1
-        version: 5.20261101.1
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.20.5
+    dependencies:
       hyparquet:
         specifier: 1.35.4
         version: 1.35.4
@@ -23,15 +17,22 @@ importers:
       icebird:
         specifier: 0.10.10
         version: 0.10.10
+      squirreling:
+        specifier: 0.17.17
+        version: 0.17.17
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261101.1
+        version: 5.20261101.1
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.5
       oxfmt:
         specifier: ^0.73.0
         version: 0.73.0
       oxlint:
         specifier: ^1.76.0
         version: 1.90.0
-      squirreling:
-        specifier: 0.17.17
-        version: 0.17.17
       typescript:
         specifier: ^5.7.4
         version: 5.9.3

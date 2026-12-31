@@ -97,7 +97,9 @@ const edits = (sql: string, root: unknown, exact: (name: string) => Exact | unde
       throw new FdlError("unsafe literal cast");
     const cast = isNode(node) && node["type"] === "cast" ? node["expr"] : node;
     if (!isNode(node) || !isNode(cast) || cast["type"] !== "literal")
-      throw new FdlError("a decimal or timestamp column compares only with a literal");
+      throw new FdlError(
+        "a decimal or timestamp column keeps its precision only against a literal or a column of its type",
+      );
     const { start, end } = span(cast);
     const raw = typeof cast["value"] === "string" ? cast["value"] : sql.slice(start, end);
     const value = kind === "timestamp" ? micros(raw) : unscaled(raw, kind.scale);
@@ -185,6 +187,11 @@ const selects = (v: unknown): number =>
         (v["type"] === "select" ? 1 : 0)
       : 0;
 
+const joined = (statement: Node) => Array.isArray(statement.joins) && statement.joins.length > 0;
+const usesUsing = (statement: Node) =>
+  Array.isArray(statement.joins) &&
+  statement.joins.some((join) => isNode(join) && Array.isArray(join.using) && join.using.length);
+
 // Examine the parsed query before pruning, expression evaluation or aggregation.
 // Include operands in JOIN USING, subqueries, CTEs, windows and sort expressions.
 // Conservative across table aliases: ambiguous names are blocked, too.
@@ -237,6 +244,12 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
     return names.has(name) || (alias !== undefined && alias !== name && names.has(alias));
   };
 
+  const fields = tables.map((metadata) => {
+    const schema = metadata.schemas.find((s) => s["schema-id"] === metadata["current-schema-id"]);
+    if (!schema) throw new FdlError("Missing current schema");
+    return new Set(schema.fields.map((f) => f.name.toLowerCase()));
+  });
+  const holders = (key: string) => fields.filter((names) => names.has(key)).length;
   const kinds = new Map<string, Exact>();
   for (const metadata of tables) {
     const schema = metadata.schemas.find((s) => s["schema-id"] === metadata["current-schema-id"]);
@@ -245,7 +258,10 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
       const key = field.name.toLowerCase();
       if (!(star || names.has(key) || listed.has(key)) || !lossy(field.type)) continue;
       const kind = typeof field.type === "string" ? exactOf(field.type) : undefined;
-      if (!kind || kinds.has(key)) throw new FdlError("Unsupported precision for " + field.name);
+      if (!kind) throw new FdlError("Unsupported precision for " + field.name);
+      // Columns are known by name alone, so a name must mean one column across the joined tables
+      if (holders(key) > 1)
+        throw new FdlError(field.name + " requires exact precision and is in more than one table");
       kinds.set(key, kind);
     }
   }
@@ -257,10 +273,11 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
     (!isNode(statement) ||
       statement.type !== "select" ||
       selects(statement) !== 1 ||
-      tables.length !== 1 ||
-      (Array.isArray(statement.joins) && statement.joins.length))
+      (joined(statement) && (star || usesUsing(statement))))
   )
-    throw new FdlError("Exact precision requires a single SELECT from one table");
+    throw new FdlError(
+      "Exact precision requires a single SELECT, and a join that names its columns and joins ON",
+    );
   const { edits: list, named } = edits(sql, statement, exact);
   const show = (name: string) => named.get(name) ?? (star ? exact(name) : undefined);
   return {

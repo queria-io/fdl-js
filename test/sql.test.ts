@@ -265,13 +265,57 @@ it("lists a timestamp without the exact path, also across a join", async () => {
     ),
   ).toEqual(stamps);
 });
-it.each([
-  'SELECT p.id FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id WHERE p.stamp IS NULL',
-  'SELECT p.stamp AS s FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id ORDER BY s',
-  'SELECT DISTINCT p.stamp FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id',
-  'SELECT p.id, p.amount FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id',
-])("still needs the exact path for a timestamp that is used: %s", async (sql) => {
-  await expect(select(sql)).rejects.toThrow(/single SELECT/);
+it("joins tables on the exact path when each exact column is in one of them", async () => {
+  // main.other is main.precise with its exact columns renamed, main.copy is the same table again
+  const fetch = async (input: string, init: RequestInit = {}) => {
+    const key = input.slice(root.length);
+    const file = await readFile(
+      new URL(
+        "./fixture/precise/" + key.replace(/\/tables\/(other|copy)$/, "/tables/precise"),
+        import.meta.url,
+      ),
+    );
+    const data = key.endsWith("/tables/other")
+      ? Buffer.from(
+          file.toString().replace(/"name":"(amount|wide|stamp|instant)"/g, '"name":"$1_b"'),
+        )
+      : file;
+    if (init.method === "HEAD")
+      return new Response(null, { headers: { "content-length": String(data.length) } });
+    const range = /^bytes=(\d+)-(\d*)$/.exec(new Headers(init.headers).get("range") ?? "");
+    const body = range
+      ? data.subarray(Number(range[1]), range[2] ? Number(range[2]) + 1 : undefined)
+      : data;
+    return new Response(Uint8Array.from(body), { status: range ? 206 : 200 });
+  };
+  const db = await connect(root, { fetch });
+  const rows = async (sql: string) => (await db.query(sql)).toArray();
+  const wanted = fixture.filter((r) => r.id < 40);
+  const join = 'FROM "main.precise" p JOIN "main.other" q ON p.id = q.id';
+  expect(
+    (
+      await rows(
+        `SELECT p.id, p.amount, q.wide_b AS w, q.stamp_b ${join} WHERE p.id < 40 ORDER BY p.id`,
+      )
+    ).map((r) => ({
+      amount: r["amount"],
+      wide: r["w"],
+      stamp: r["stamp_b"] instanceof Date ? r["stamp_b"].getTime() : r["stamp_b"],
+    })),
+  ).toEqual(wanted.map(({ amount, wide, stamp }) => ({ amount, wide, stamp })));
+  expect(await rows(`SELECT count(*) AS n ${join} WHERE q.amount_b > 1234567890123456.97`)).toEqual(
+    [{ n: 27 }],
+  );
+  expect(await rows(`SELECT count(*) AS n ${join} AND p.amount = q.amount_b`)).toEqual([
+    { n: fixture.filter((r) => r.amount !== null).length },
+  ]);
+  for (const sql of [
+    `SELECT * ${join} WHERE p.amount > 1`,
+    'SELECT p.amount FROM "main.precise" p JOIN "main.other" q USING (id)',
+    'SELECT p.amount FROM "main.precise" p JOIN "main.copy" q ON p.id = q.id',
+    `SELECT p.amount + q.amount_b ${join}`,
+  ])
+    await expect(rows(sql), sql).rejects.toThrow(/precision/);
 });
 it("groups distinct microseconds before projecting results", async () => {
   expect(

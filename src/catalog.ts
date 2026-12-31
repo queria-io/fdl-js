@@ -33,7 +33,11 @@ export async function catalogAt(
     (prefix && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))
   )
     throw new FdlError("Invalid catalog prefix");
+  const tables = new Map<string, Metadata>();
   return async (ref: string, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const cached = tables.get(ref);
+    if (cached) return cached;
     const names = ref.split(".");
     const table = names.pop();
     if (!table || [...names, table].some((name) => !name || /[\\/?#]/.test(name)))
@@ -49,6 +53,7 @@ export async function catalogAt(
       url.slice(0, url.lastIndexOf("/rest/")) + "/catalog/" + url.split("/").at(-1) + "/";
     if (!new URL(metadata.location).href.startsWith(expected))
       throw new FdlError("Iceberg table outside pinned commit");
+    tables.set(ref, metadata);
     return metadata;
   };
 }

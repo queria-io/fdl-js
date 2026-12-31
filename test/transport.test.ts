@@ -64,3 +64,39 @@ it("rejects wrong or missing size, short slices and mismatched offsets", async (
     await expect(reader.slice(0, 2)).rejects.toThrow(FdlError);
   }
 });
+
+it("reads an unknown-length manifest list in one GET", async () => {
+  const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
+    expect(init?.method ?? "GET").toBe("GET");
+    return new Response(Uint8Array.of(1, 2, 3));
+  });
+  const file = await transport(root, { fetch }).reader(root + "snap.avro");
+  expect(file.byteLength).toBe(3);
+  expect(new Uint8Array(await file.slice(1))).toEqual(Uint8Array.of(2, 3));
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("reuses validated ranges only within one reader and returns independent buffers", async () => {
+  const fetch = vi.fn(async () => new Response(Uint8Array.of(1, 2), { status: 206 }));
+  const io = transport(root, { fetch });
+  const read = async () => new Uint8Array(await (await io.reader(url, 10)).slice(2, 4));
+  (await read()).fill(0);
+  expect(await read()).toEqual(Uint8Array.of(1, 2));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await (await io.reader(url, 10)).slice(3, 5);
+  await (await io.reader(url, 11)).slice(2, 4);
+  await (await transport(root, { fetch }).reader(url, 10)).slice(2, 4);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("retries failed reads and evicts the least recently used range at the byte limit", async () => {
+  const size = 2 * 1024 * 1024;
+  const fetch = vi
+    .fn(async () => new Response(new Uint8Array(size), { status: 206 }))
+    .mockResolvedValueOnce(new Response("short", { status: 206 }));
+  const file = await transport(root, { fetch }).reader(url, 3 * size);
+  const read = (i: number) => file.slice(i * size, (i + 1) * size);
+  await expect(read(0)).rejects.toThrow(FdlError);
+  for (const i of [0, 1, 0, 2, 0, 1]) await read(i);
+  expect(fetch).toHaveBeenCalledTimes(5);
+});

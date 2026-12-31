@@ -166,3 +166,34 @@ it("does not retry an unauthorized, withdrawn or expired description at an alter
     expect(fetch).toHaveBeenCalledTimes(2);
   }
 });
+
+it("keeps a description without table paths pinned when a new release appears", async () => {
+  const releases = { resources: [...list.resources] };
+  const description = {
+    ...manifest,
+    resources: [
+      { name: "main.ordinary", type: "table", description: "An integer" },
+      { name: "main.blank", type: "table" },
+      { name: "main.filtered", type: "table" },
+      { name: "guide", path: "assets/guide.md" },
+    ],
+  };
+  const fetch = serve(releases, description);
+  const pinned = await resolve(root);
+  const next = "018e0000-1234-7000-a000-000000000099";
+  releases.resources.push({
+    ...last,
+    name: "2.0.2",
+    path: `datapackage-${next}.json`,
+    "fdl:commit": next,
+    "fdl:version": "2.0.2",
+  });
+  expect((await resolve(root)).catalogUrl).toBe(root + "rest/" + next);
+  expect(pinned.catalogUrl).toBe(root + "rest/" + commit);
+  expect(await pinned.describe()).toEqual(description);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    root + "datapackage.json",
+    root + "datapackage.json",
+    root + last.path,
+  ]);
+});

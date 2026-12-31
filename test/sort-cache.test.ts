@@ -202,3 +202,28 @@ it("replays the same pruned candidate positions across projections without rerea
   expect(await run("id", "DESC", 0)).toEqual([{ id: 3 }, { id: 11 }]);
   expect(reads.filter((field) => field === 0)).toHaveLength(2);
 });
+
+it.each<[Kind, SqlPrimitive[]]>([
+  ["int", [2, null, 5, 2, -1, null, 0, 5, 3, 2]],
+  ["long", [9007199254740993n, null, 5n, 2n, -1n, null, 0n, 5n, 3n, 2n]],
+  ["string", ["b", null, "e", "b", "", null, "a", "e", "c", "b"]],
+])(
+  "grows %s keys and ranks with the pruned batches instead of the full table",
+  async (kind, keys) => {
+    const { source, metadata } = fixture(keys, kind);
+    // The table has many more rows than the batches returned after pruning.
+    const pruned = { ...source, numRows: 1_000_000 };
+    const cache = sortCache(64 * 1024 * 1024);
+    for (const direction of ["ASC", "DESC"]) {
+      const query = `SELECT k,id FROM t WHERE id >= 1 ORDER BY k ${direction} NULLS LAST LIMIT 10`;
+      const page = await rankedPage(cache, parseSql({ query }), "t", metadata, pruned);
+      if (!page || !cache.index) throw Error("not cached");
+      expect(cache.index.ascending.buffer.byteLength).toBeLessThanOrEqual(
+        2 * keys.length * Uint32Array.BYTES_PER_ELEMENT,
+      );
+      expect(await collect(executeSql({ tables: { t: page.source }, query: page.query }))).toEqual(
+        await collect(executeSql({ tables: { t: source }, query })),
+      );
+    }
+  },
+);

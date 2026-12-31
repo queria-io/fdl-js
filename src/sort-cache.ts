@@ -158,14 +158,22 @@ async function build(
   // Two permutations, validity and one key per row. Estimate string slots and payload separately.
   let remaining = budget - count * (kind === "string" ? 41 : 17);
   if (remaining < 0) return;
-  const strings = kind === "string" ? Array.from({ length: count }, () => "") : undefined;
-  const values = strings ?? (kind === "long" ? new BigInt64Array(count) : new Int32Array(count));
-  const valid = new Uint8Array(count);
+  // The number of candidates is unknown until Icebird prunes files and row groups.
+  // Keep the full allocation for unfiltered sorts, which use every slot.
+  const initial = filter ? 0 : count;
+  let values =
+    kind === "string"
+      ? Array.from({ length: initial }, () => "")
+      : kind === "long"
+        ? new BigInt64Array(initial)
+        : new Int32Array(initial);
+  let valid = new Uint8Array(initial);
+  let ordinals = new Uint32Array(initial);
+
   const fields = filter && filter.field !== field ? [field, filter.field] : [field];
   const scan = source.prepareScan({
     columns: fields.map((field) => ({ field, phase: 0, purpose: "output", mode: "required" })),
   });
-  const ordinals = new Uint32Array(count);
   let base = 0,
     matched = 0,
     nonNull = 0;
@@ -173,6 +181,25 @@ async function build(
     signal?.throwIfAborted();
     const size = selectedRowCount(batch.selection);
     if (batch.selection.type !== "all") throw new FdlError("Unexpected selection in sort scan");
+    if (base + size > count) throw new FdlError("Unexpected sort key row count");
+    if (base + size > valid.length) {
+      const capacity = Math.min(count, Math.max(base + size, Math.ceil(valid.length * 1.5)));
+      const flags = new Uint8Array(capacity);
+      flags.set(valid);
+      valid = flags;
+      const positions = new Uint32Array(capacity);
+      positions.set(ordinals.subarray(0, matched));
+      ordinals = positions;
+      if (values instanceof BigInt64Array) {
+        const keys = new BigInt64Array(capacity);
+        keys.set(values);
+        values = keys;
+      } else if (values instanceof Int32Array) {
+        const keys = new Int32Array(capacity);
+        keys.set(values);
+        values = keys;
+      } else values.length = capacity;
+    }
     const predicate = filter
       ? await readBatchColumn({ batch, columnIndex: fields.length - 1, signal })
       : undefined;
@@ -198,10 +225,10 @@ async function build(
       const n = ordinals[i];
       const key = valueAt(keys, same ? n - offset : i - start);
       if (key == null) continue;
-      if (typeof key === "string" && strings) {
+      if (typeof key === "string" && Array.isArray(values)) {
         remaining -= 2 * key.length;
         if (remaining < 0) return;
-        strings[n] = key;
+        values[n] = key;
       } else if (typeof key === "bigint" && values instanceof BigInt64Array) values[n] = key;
       else if (typeof key === "number" && values instanceof Int32Array && (key | 0) === key)
         values[n] = key;
@@ -211,8 +238,7 @@ async function build(
     }
   }
   signal?.throwIfAborted();
-  if (base > count || (!filter && base !== count))
-    throw new FdlError("Unexpected sort key row count");
+  if (!filter && base !== count) throw new FdlError("Unexpected sort key row count");
   const ascending = ordinals.subarray(0, matched);
   ascending.sort((a, b) => {
     if (!valid[a] || !valid[b]) return valid[b] - valid[a];

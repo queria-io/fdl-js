@@ -20,3 +20,15 @@ The range reader, field-ID projection, decimal conversion and footer cache come 
 The Icebird dependency imports a Snappy implementation that initializes WebAssembly on module load. For Workers builds that disallow this, defer Snappy initialization in hyparquet-compressors 1.1.6. The range reader uses pure JS for zstd.
 
 From the repository root run `pnpm --dir packages/files install --frozen-lockfile` and `pnpm --dir packages/files test`. The tests reuse the two published snapshots in test/v2/fixture.
+
+## Static DB indexes
+
+Use the SDB build API to map DuckDB column types. The adapter resolves the selected package once and attaches its pinned Iceberg REST catalog. It requires the DuckDB iceberg and httpfs extensions at build time. The application does not need the optional SDK peer of SDB's built-in FDL plugin.
+
+```ts
+import { describeSource } from "static-db-builder/build";
+import { fdlSource } from "@queria-io/fdl-files/sdb";
+
+const fdl = fdlSource(describeSource);
+const source = fdl("https://example.org/sample/", { schema: "main", version: "1.0.0" });
+```

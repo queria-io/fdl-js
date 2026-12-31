@@ -36,7 +36,7 @@
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt .",
-    "test:sql": "vitest run test/sql.test.ts test/result.test.ts test/transport.test.ts experiments/sql/test",
+    "test:sql": "vitest run test/multi.test.ts test/sql.test.ts test/result.test.ts test/transport.test.ts experiments/sql/test",
     "test:sdk": "vitest run --dir test",
     "test:worker": "wrangler dev --config test/v2/wrangler.jsonc",
     "test:v2": "pnpm build && node test/v2/embed.mjs && node test/v2/run.mjs"

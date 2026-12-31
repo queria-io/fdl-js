@@ -1,6 +1,6 @@
 # SQL across independent packages
 
-The [SDK](../../README.md) supports joins within a single pinned package. This experiment stays outside the npm tarball. Run `pnpm test:sql` from the repository root.
+The [SDK](../../README.md) supports joins across FDL packages via `connect({ alias: source })`. Use this adapter only for generic REST catalogs and existing Icebird contexts. This experiment stays outside the npm tarball. Run `pnpm test:sql` from the repository root.
 
 ## Multiple REST catalogs
 

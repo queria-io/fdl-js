@@ -29,6 +29,48 @@ Consume a result once with `toArray()`, `toColumns()` or `for await (const batch
 
 For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
 
+## Join datasets
+
+Pass a map to `connect`. Use a quoted `"alias.namespace.table"` for each table. This example counts municipality codes that have an address record.
+
+```ts
+import { connect } from "@queria-io/fdl";
+
+const root = "https://data.queria.io/datasets/queria/";
+const db = await connect({
+  lg: { url: root + "lg_code/", version: "1.2.0" },
+  addr: { url: root + "address_br/", version: "1.3.0" },
+});
+console.log(db.datasets.lg.commit, db.datasets.addr.commit);
+const result = await db.query(`
+  SELECT COUNT(*) AS n
+  FROM "lg.main.mart_lg_code" l
+  JOIN "addr.addresses.prefectures" p ON l.pref_code = p.prefecture_code
+  JOIN "addr.addresses.cities" c ON l.lg_code = c.local_government_code
+`);
+console.log(await result.toArray()); // [{ n: 1918 }]
+```
+
+Aliases are case-sensitive and use ASCII letters, numbers and underscores, with a letter or underscore first. The connection opens all configured sources concurrently and pins each independently. Reuse the same source object under two aliases to share one resolution and reader. Pass token and fetch per source. SQL only loads referenced tables. The same precision and result rules apply as for one package.
+
+### Use the direct dependencies of a trusted package
+
+```ts
+import { connect, resolve } from "@queria-io/fdl";
+
+// The example parent manifest declares direct dependencies named codes and addresses.
+const parent = await resolve("https://example.org/report/", { version: "1.0.0" });
+const db = await connect({
+  lg: { from: parent, dependency: "codes" },
+  addr: { from: parent, dependency: "addresses" },
+});
+// Use the same SQL as above.
+```
+
+You can mix URL and dependency entries. The parent can also be a single-package connection. Only the requested direct pins are opened. Each must have a published HTTP(S) release matching the commit, version, declared manifest hash and dataset ID when available. The upstream description is hash-verified only when fetched. A legacy parent without a readable v2 description needs explicit URL entries.
+
+Only follow dependencies from publishers you trust. To restrict the destination, supply `trustedRoot` with the exact expected dataset root. This is required with a dependency-specific token or fetch, for example `{ from: parent, dependency: "codes", trustedRoot: "https://example.org/codes/", token }`. Parent credentials are never inherited.
+
 ## Resolve a package
 
 Install with `npm install @queria-io/fdl`. Version 0.36.0 removes the low-level readers from 0.35.0. Applications that still use them should pin `npm install --save-exact @queria-io/fdl@0.35.0` before updating dependencies.
@@ -82,7 +124,7 @@ console.log(table.metadata.location);
 
 ## Migration and development
 
-Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [multiple-catalog experiment](experiments/sql/README.md) remains separate.
+Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [generic Icebird context experiment](experiments/sql/README.md) remains separate.
 
 Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm test:v2` and `bash test/pack.sh`. The last command installs a packed copy in a temporary directory.
 

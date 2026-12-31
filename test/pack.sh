@@ -4,7 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-pnpm pack --pack-destination "$tmp"
+if [[ $# -eq 1 ]]; then
+  cp "$1" "$tmp/package.tgz"
+else
+  pnpm pack --pack-destination "$tmp"
+fi
 cd "$tmp"
 echo '{"private":true}' > package.json
 npm install --offline --ignore-scripts --no-audit --no-fund ./*.tgz

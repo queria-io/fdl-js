@@ -59,4 +59,17 @@ For private packages, pass `{ token, fetch }` to `resolve()` as needed. The fetc
 
 Version 0.36.0 exports only the root entry point. Replace the former SQL subpath or low-level readers with a separate Iceberg client. Precision, filters, deletion handling and result formats depend on that client. Validate decimal and timestamp behavior before migrating. SQL OFFSET does not identify physical row positions. Keep position indexes tied to their exact snapshot and data files.
 
-Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`. The manual release workflow stages `0.36.0` with the npm tag `latest`. A maintainer approves publication separately on npm.
+Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`.
+
+## Staging a release
+
+Run `Stage npm release` manually from `main`. Enter the base version as `X.Y.Z` without a suffix. Leave the commit blank to use the main commit at dispatch, or supply a full lowercase commit SHA from its history. The selected source must pass the current package export checks.
+
+| Channel | Example base | Version staged |
+| --- | --- | --- |
+| `next` (default) | `0.37.0` | `0.37.0-next.0`, then `0.37.0-next.1` after publication |
+| `latest` (explicit) | `0.37.0` | `0.37.0` |
+
+The base must exceed all published stable versions. Each preview uses one more than the largest published `next.N` for that base. Pending approvals are absent from the published history. Finish or discard a pending stage before requesting another preview of the same base.
+
+The workflow sets the version and tag in a temporary checkout, tests the packed SDK and stages that same tarball. No version bump commit is required. Check the source SHA, version and channel in the run summary before approving each publication separately on npm. Install a published preview with `npm install @queria-io/fdl@next`.

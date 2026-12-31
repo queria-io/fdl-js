@@ -20,17 +20,24 @@ function fixture(keys: SqlPrimitive[], type: Kind) {
   const metadata: Pick<Metadata, "schemas" | "current-schema-id"> = {
     "current-schema-id": 0,
     schemas: [
-      { "schema-id": 0, type: "struct", fields: [{ id: 0, name: "k", type, required: false }] },
+      {
+        "schema-id": 0,
+        type: "struct",
+        fields: [
+          { id: 0, name: "k", type, required: false },
+          { id: 1, name: "id", type: "int", required: false },
+        ],
+      },
     ],
   };
   const reads: number[] = [];
   const source: PreparableDataSource = {
     schema: { fields },
     numRows: keys.length,
-    prepareScan({ columns }) {
+    prepareScan({ columns, filter }) {
       return {
         schema: { fields: columns.map((d) => fields[d.field]) },
-        residual: {},
+        residual: { filter },
         properties: {},
         async *batches() {
           for (let start = 0; start < keys.length; start += 3) {
@@ -101,7 +108,7 @@ it("skips over-budget, disabled and unsupported scans and never commits a cancel
     expect(await rankedPage(sortCache(bytes), statement, "t", metadata, source)).toBeUndefined();
   const cache = sortCache(1024);
   for (const query of [
-    "SELECT * FROM t WHERE k=2 ORDER BY k LIMIT 1",
+    "SELECT * FROM t WHERE k=2 OR k=3 ORDER BY k LIMIT 1",
     "SELECT * FROM t ORDER BY k,id LIMIT 1",
     "SELECT * FROM t ORDER BY k",
     "SELECT DISTINCT k FROM t ORDER BY k LIMIT 1",
@@ -115,4 +122,46 @@ it("skips over-budget, disabled and unsupported scans and never commits a cancel
   await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   expect(cache.index).toBeUndefined();
   expect(() => sortCache(-1)).toThrow("sortCacheBytes");
+});
+
+it("reuses matching ordinals across pages and directions and isolates different predicates", async () => {
+  const { source, metadata, reads } = fixture([2, 0, 1, null, 2, 1, 2], "int");
+  const cache = sortCache(1024);
+  async function run(where: string, direction = "ASC", offset = 0) {
+    const query = `SELECT k FROM t ${where} ORDER BY k ${direction} NULLS LAST LIMIT 2 OFFSET ${offset}`;
+    const page = await rankedPage(cache, parseSql({ query }), "t", metadata, source);
+    if (!page) throw Error("not cached");
+    return (await collect(executeSql({ tables: { t: page.source }, query: page.query }))).map(
+      (r) => r.k,
+    );
+  }
+  expect(await run("WHERE id >= 3")).toEqual([1, 2]);
+  const first = cache.index;
+  expect(reads).toEqual([1, 1, 0, 1, 0]);
+  expect(await run("WHERE id>=3", "ASC", 2)).toEqual([2, null]);
+  expect(await run("WHERE id >= 3", "DESC")).toEqual([2, 2]);
+  expect(cache.index).toBe(first);
+  expect(reads).toHaveLength(5);
+  expect(await run("WHERE id >= 7")).toEqual([]);
+  expect(await run("WHERE id < 3")).toEqual([0, 1]);
+  expect(await run("WHERE k < 3")).toEqual([0, 1]);
+  expect(await run("WHERE k = 2")).toEqual([2, 2]);
+  expect(await run("")).toEqual([0, 1]);
+});
+
+it.each<[Kind, SqlPrimitive[], string]>([
+  ["long", [9007199254740994n, null, 9007199254740993n, 0n], "9007199254740993n"],
+  ["string", ["13", "130", null, "13", "01"], "'13'"],
+  ["int", [-1, null, 0, 1, 2], "0"],
+])("matches SQL for %s comparisons on the key", async (kind, keys, literal) => {
+  const cache = sortCache(1024);
+  const { source, metadata } = fixture(keys, kind);
+  for (const op of ["=", "<>", "<", "<=", ">", ">="]) {
+    const query = `SELECT id,k FROM t WHERE k ${op} ${literal} ORDER BY k DESC LIMIT 10`;
+    const page = await rankedPage(cache, parseSql({ query }), "t", metadata, source);
+    if (!page) throw Error("not cached");
+    expect(await collect(executeSql({ tables: { t: page.source }, query: page.query }))).toEqual(
+      await collect(executeSql({ tables: { t: source }, query })),
+    );
+  }
 });

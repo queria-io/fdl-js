@@ -3,6 +3,7 @@ import {
   selectedRowCount,
   valueAt,
   type AsyncBatch,
+  type ExprNode,
   type PreparableDataSource,
   type SqlPrimitive,
   type Statement,
@@ -11,11 +12,12 @@ import type { Metadata } from "./catalog.js";
 import { FdlError } from "./repo.js";
 
 export type SortOptions = {
-  /** Retain one unfiltered sort index per pinned reader. Zero disables it. */
+  /** Retain one sort index per pinned reader. Zero disables it. */
   sortCacheBytes?: number;
 };
 
 type Index = {
+  filter?: string;
   table: string;
   field: number;
   value: (row: number) => SqlPrimitive;
@@ -31,6 +33,79 @@ export function sortCache(bytes = 0): Cache {
   return { bytes };
 }
 
+type Schema = Pick<Metadata, "schemas" | "current-schema-id">;
+type Filter = { field: number; key: string; matches: (v: SqlPrimitive) => boolean };
+
+function resolveField(name: string, source: PreparableDataSource, metadata: Schema) {
+  const field = source.schema.fields.find((f) => f.name === name);
+  const kind = metadata.schemas
+    .find((s) => s["schema-id"] === metadata["current-schema-id"])
+    ?.fields.find((f) => f.id === field?.id)?.type;
+  if (!field) return;
+  return { field, kind };
+}
+
+// Only deterministic comparisons with compatible literals. Leave coercions, expressions
+// and compound predicates to the regular engine.
+function comparison(
+  expr: ExprNode,
+  source: PreparableDataSource,
+  metadata: Schema,
+): Filter | undefined {
+  if (
+    expr.type !== "binary" ||
+    expr.left.type !== "identifier" ||
+    expr.left.prefix ||
+    expr.right.type !== "literal"
+  )
+    return;
+  const name = expr.left.name;
+  const column = resolveField(name, source, metadata);
+  if (!column) return;
+  const { field, kind } = column;
+  const raw = expr.right.value;
+  const value =
+    kind === "string" && typeof raw === "string"
+      ? raw
+      : kind === "int" && typeof raw === "number" && Number.isSafeInteger(raw)
+        ? raw
+        : kind === "long" &&
+            (typeof raw === "bigint" || (typeof raw === "number" && Number.isSafeInteger(raw)))
+          ? BigInt(raw)
+          : undefined;
+  if (value === undefined) return;
+  const { op } = expr;
+  if (!["=", "==", "<>", "!=", "<", "<=", ">", ">="].includes(op)) return;
+  return {
+    field: field.id,
+    key: JSON.stringify([field.id, op, typeof value, String(value)]),
+    matches(v) {
+      if (v == null) return false;
+      if (
+        (typeof v !== "number" && typeof v !== "bigint" && typeof v !== "string") ||
+        typeof v !== typeof value
+      )
+        throw new FdlError("Unexpected comparison type");
+      switch (op) {
+        case "=":
+        case "==":
+          return v === value;
+        case "!=":
+        case "<>":
+          return v !== value;
+        case "<":
+          return v < value;
+        case "<=":
+          return v <= value;
+        case ">":
+          return v > value;
+        default:
+          return v >= value;
+      }
+    },
+  };
+}
+
 // Keep logical scan ordinals, never batches, file handles or a previous signal.
 async function build(
   source: PreparableDataSource,
@@ -39,6 +114,7 @@ async function build(
   kind: string,
   count: number,
   budget: number,
+  filter: Filter | undefined,
   signal?: AbortSignal,
 ): Promise<Index | undefined> {
   // Two permutations, validity and one key per row. Estimate string slots and payload separately.
@@ -47,16 +123,43 @@ async function build(
   const strings = kind === "string" ? Array.from({ length: count }, () => "") : undefined;
   const values = strings ?? (kind === "long" ? new BigInt64Array(count) : new Int32Array(count));
   const valid = new Uint8Array(count);
+  const fields = filter && filter.field !== field ? [field, filter.field] : [field];
   const scan = source.prepareScan({
-    columns: [{ field, phase: 0, purpose: "output", mode: "required" }],
+    columns: fields.map((field) => ({ field, phase: 0, purpose: "output", mode: "required" })),
   });
-  let n = 0,
+  const ordinals = new Uint32Array(count);
+  let base = 0,
+    matched = 0,
     nonNull = 0;
   for await (const batch of scan.batches({ signal })) {
     signal?.throwIfAborted();
-    const keys = await readBatchColumn({ batch, columnIndex: 0, signal });
-    for (let i = 0; i < keys.length; i++, n++) {
-      const key = valueAt(keys, i);
+    const size = selectedRowCount(batch.selection);
+    if (batch.selection.type !== "all")
+      throw new FdlError("Unexpected selection in unfiltered scan");
+    const predicate = filter
+      ? await readBatchColumn({ batch, columnIndex: fields.length - 1, signal })
+      : undefined;
+    const start = matched;
+    for (let i = 0; i < size; i++) {
+      if (filter && predicate && !filter.matches(valueAt(predicate, i))) continue;
+      ordinals[matched++] = base + i;
+    }
+    const offset = base;
+    base += size;
+    if (start === matched) continue;
+    const same = filter?.field === field;
+    const selection =
+      matched - start === size || same
+        ? batch.selection
+        : {
+            type: "indices" as const,
+            length: size,
+            indices: ordinals.subarray(start, matched).map((row) => row - offset),
+          };
+    const keys = await readBatchColumn({ batch, columnIndex: 0, selection, signal });
+    for (let i = start; i < matched; i++) {
+      const n = ordinals[i];
+      const key = valueAt(keys, same ? n - offset : i - start);
       if (key == null) continue;
       if (typeof key === "string" && strings) {
         remaining -= 2 * key.length;
@@ -71,15 +174,14 @@ async function build(
     }
   }
   signal?.throwIfAborted();
-  if (n !== count) throw new FdlError("Unexpected sort key row count");
-  const ascending = new Uint32Array(count);
-  for (let i = 0; i < count; i++) ascending[i] = i;
+  if (base !== count) throw new FdlError("Unexpected sort key row count");
+  const ascending = ordinals.subarray(0, matched);
   ascending.sort((a, b) => {
     if (!valid[a] || !valid[b]) return valid[b] - valid[a];
     return values[a] === values[b] ? 0 : values[a] < values[b] ? -1 : 1;
   });
   // Reverse runs, not rows: both directions break ties in scan order.
-  const descending = new Uint32Array(count);
+  const descending = new Uint32Array(matched);
   for (let start = 0; start < nonNull;) {
     let end = start + 1;
     while (end < nonNull && values[ascending[start]] === values[ascending[end]]) end++;
@@ -90,6 +192,7 @@ async function build(
   return {
     table,
     field,
+    filter: filter?.key,
     ascending,
     descending,
     nonNull,
@@ -162,7 +265,7 @@ export async function rankedPage(
   cache: Cache,
   statement: Statement,
   table: string,
-  metadata: Pick<Metadata, "schemas" | "current-schema-id">,
+  metadata: Schema,
   source: PreparableDataSource,
   signal?: AbortSignal,
 ) {
@@ -171,7 +274,6 @@ export async function rankedPage(
     statement.type !== "select" ||
     statement.from?.type !== "table" ||
     statement.distinct ||
-    statement.where ||
     statement.joins.length ||
     statement.groupBy.length ||
     statement.having ||
@@ -200,26 +302,27 @@ export async function rankedPage(
   )
     return;
   const name = term.expr.name;
-  const field = source.schema.fields.find((f) => f.name === name);
-  const kind = metadata.schemas
-    .find((s) => s["schema-id"] === metadata["current-schema-id"])
-    ?.fields.find((f) => f.id === field?.id)?.type;
-  if (!field || (kind !== "int" && kind !== "long" && kind !== "string")) return;
+  const column = resolveField(name, source, metadata);
+  if (!column) return;
+  const { field, kind } = column;
+  if (kind !== "int" && kind !== "long" && kind !== "string") return;
+  const filter = statement.where ? comparison(statement.where, source, metadata) : undefined;
+  if (statement.where && !filter) return;
   let index = cache.index;
-  if (!index || index.table !== table || index.field !== field.id) {
-    index = await build(source, table, field.id, kind, count, cache.bytes, signal);
+  if (!index || index.table !== table || index.field !== field.id || index.filter !== filter?.key) {
+    index = await build(source, table, field.id, kind, count, cache.bytes, filter, signal);
     signal?.throwIfAborted();
     if (!index) return;
     cache.index = index;
   }
   const order = term.direction === "DESC" ? index.descending : index.ascending;
   const rows: number[] = [];
-  for (let i = offset; i < Math.min(count, offset + limit); i++) {
-    const rank = term.nulls === "LAST" ? i : (i + index.nonNull) % count;
+  for (let i = offset; i < Math.min(order.length, offset + limit); i++) {
+    const rank = term.nulls === "LAST" ? i : (i + index.nonNull) % order.length;
     rows.push(order[rank]);
   }
   return {
     source: pageSource(source, index, rows),
-    query: { ...statement, orderBy: [], limit: undefined, offset: undefined },
+    query: { ...statement, where: undefined, orderBy: [], limit: undefined, offset: undefined },
   };
 }

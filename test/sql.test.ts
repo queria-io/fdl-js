@@ -396,7 +396,7 @@ it("keeps deletes and filtering intact with range coalescing enabled", async () 
   }
 });
 
-it("paginates a pinned table across files and falls back for filters and deletes", async () => {
+it("paginates a pinned table across files with filters and falls back for deletes", async () => {
   serve();
   const plain = await connect(root, { token: "test" });
   const cached = await connectCatalog(plain.catalogUrl, { token: "test", sortCacheBytes: 4096 });
@@ -405,6 +405,8 @@ it("paginates a pinned table across files and falls back for filters and deletes
     'SELECT c FROM "main.renamed" ORDER BY b LIMIT 3 OFFSET 10',
     'SELECT b FROM "main.renamed" ORDER BY b LIMIT 3 OFFSET 20',
     'SELECT b FROM "main.renamed" WHERE b > 3 ORDER BY b DESC LIMIT 4',
+    'SELECT c FROM "main.renamed" WHERE b > 3 ORDER BY b LIMIT 3 OFFSET 2',
+    'SELECT b FROM "main.renamed" WHERE b < 5 ORDER BY b DESC LIMIT 3',
     'SELECT i FROM "main.gone" ORDER BY i LIMIT 8',
     'SELECT x FROM "main.empty" ORDER BY x LIMIT 10',
   ])

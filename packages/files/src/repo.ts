@@ -1,4 +1,4 @@
-import { inventory } from "./inventory.js";
+import { inventory, type InventoryLimits } from "./inventory.js";
 
 import { NotFoundError, type Store } from "./store.js";
 
@@ -187,30 +187,8 @@ export async function open(
   for (let i = 0; i < missing.length; i += 4)
     await Promise.all(
       missing.slice(i, i + 4).map(async (r) => {
-        const name = qualified(r.name);
-        const legacy = r["fdl:files"];
-        const active = await inventory(store, dataset.commit, name, r.schema?.fields ?? []);
-        if (!active) {
-          if (legacy) return; // An older mirror may have only position-delete Parquet.
-          throw new FdlError("Missing catalog table " + name);
-        }
-        if (legacy) {
-          const byKey = new Map(active.map((f) => [f.key, f]));
-          if (
-            legacy.length !== active.length ||
-            legacy.some((f) => {
-              const file = byKey.get(f.path);
-              return (
-                !file ||
-                f.bytes !== file.bytes ||
-                f.rows !== file.rows ||
-                (f.deletes?.rows ?? 0) !== (file.deleted?.size ?? 0)
-              );
-            })
-          )
-            throw new FdlError("Catalog disagrees with manifest for " + name);
-        }
-        index.set(name, active);
+        const active = await loadInventory(store, dataset.commit, r);
+        if (active) index.set(qualified(r.name), active);
       }),
     );
   return {
@@ -279,3 +257,48 @@ export const tableFiles = (version: Version, table: string): DataFile[] | undefi
     columns,
   }));
 };
+
+async function loadInventory(store: Store, commit: string, r: Resource, limits?: InventoryLimits) {
+  const name = qualified(r.name);
+  const legacy = r["fdl:files"];
+  const active = await inventory(store, commit, name, r.schema?.fields ?? [], limits);
+  if (!active) {
+    if (legacy) return; // An older mirror may have only position-delete Parquet.
+    throw new FdlError("Missing catalog table " + name);
+  }
+  if (legacy) {
+    const byKey = new Map(active.map((f) => [f.key, f]));
+    if (
+      legacy.length !== active.length ||
+      legacy.some((f) => {
+        const file = byKey.get(f.path);
+        return (
+          !file ||
+          f.bytes !== file.bytes ||
+          f.rows !== file.rows ||
+          (f.deletes?.rows ?? 0) !== (file.deleted?.size ?? 0)
+        );
+      })
+    )
+      throw new FdlError("Catalog disagrees with manifest for " + name);
+  }
+  return active;
+}
+
+/** Resolve one table from an already verified descriptor, without reading the release list again. */
+export async function resolveTableFiles(
+  store: Store,
+  version: Version,
+  table: string,
+  limits?: InventoryLimits,
+): Promise<DataFile[] | undefined> {
+  const resource = tableOf(version, table);
+  if (!resource) return;
+  const legacy = resource["fdl:files"];
+  if (legacy && !legacy.some((f) => f.deletes)) return tableFiles(version, table);
+  const active = await loadInventory(store, version.commit, resource, limits);
+  return tableFiles(
+    active ? { ...version, inventory: new Map([[qualified(table), active]]) } : version,
+    table,
+  );
+}

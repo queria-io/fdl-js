@@ -4,7 +4,15 @@ import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { open, readTable, rowCount, tableFiles, tableNames } from "../dist/index.js";
+import {
+  InventoryLimitError,
+  resolveTableFiles,
+  open,
+  readTable,
+  rowCount,
+  tableFiles,
+  tableNames,
+} from "../dist/index.js";
 import { fileStore, mirror } from "../dist/node.js";
 
 const root = fileURLToPath(new URL("../../../test/v2/fixture/", import.meta.url));
@@ -94,4 +102,27 @@ test("a local mirror reads deleted rows correctly with no source access and comm
   assert.equal(lists, 2);
   assert.deepEqual(await sales(copy, await open(copy)), [3, 4, 5, 6]);
   assert.equal(await copy.text(latest.path), await store.text(latest.path));
+});
+
+test("resolve one pinned table with a deletion budget before reading vectors", async () => {
+  const descriptor = await open(store, "latest", []);
+  const reads = [];
+  const restricted = {
+    ...store,
+    text: async (key) => {
+      assert.notEqual(key, "datapackage.json");
+      return store.text(key);
+    },
+    range: async (key, start, length) => {
+      reads.push(key);
+      return store.range(key, start, length);
+    },
+  };
+  await assert.rejects(
+    resolveTableFiles(restricted, descriptor, "sales", { maxDeletedRows: 0 }),
+    InventoryLimitError,
+  );
+  assert.ok(!reads.some((key) => key.endsWith(".puffin")));
+  const active = await resolveTableFiles(restricted, descriptor, "sales", { maxDeletedRows: 2 });
+  assert.deepEqual(active, tableFiles(await open(store), "sales"));
 });

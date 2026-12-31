@@ -1,3 +1,4 @@
+export { InventoryLimitError, type InventoryLimits } from "./inventory.js";
 export * from "./store.js";
 export {
   type Column,
@@ -8,6 +9,7 @@ export {
   type FileEntry,
   type Manifest,
   open,
+  resolveTableFiles,
   type Resource,
   tableFiles,
   tableNames,

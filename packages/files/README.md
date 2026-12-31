@@ -11,6 +11,8 @@ const rows = await readTable(store, version, "main.sales", { columns: ["id"] });
 
 The version selector uses the published FDL SDK. The store also accepts a pinned commit descriptor with no list. A listed withdrawal or expiration always wins. Only request the tables you use. An omitted table's unloaded file list raises an error. An empty table has a loaded list with no entries.
 
+For lazy reads, use `open(store, "latest", [])` and then `resolveTableFiles(store, version, "main.sales", { maxDeletedRows: 100000 })`. This resolves the pinned inventory without another version lookup. The optional budget caps the total declared vector positions before decoding each vector. The metadata and vector budgets raise `InventoryLimitError`.
+
 The range reader, field-ID projection, decimal conversion and footer cache come from this repository's v0.35.0 tag. The package does not depend on 0.35. The snapshot reader loads at most four tables at once, with a 32 MiB binary metadata budget per table. It checks snapshot counts, table scope and deletion-vector targets. A legacy descriptor can supply the file list directly. When it has deletes and a REST table, the reader verifies the files against Iceberg and uses Puffin positions. Without a REST table it uses the legacy position-delete file.
 
 `mirror(url, directory)` in `@queria-io/fdl-files/node` copies data, assets, profiles and the metadata used to reopen the selected version. It saves the original list last. It does not archive every version, copy the DuckLake database or reproduce the full REST service. Use one writer per directory. `parquetRelation(directory, files)` produces a DuckDB relation for a nonempty list and excludes deleted rows file by file.

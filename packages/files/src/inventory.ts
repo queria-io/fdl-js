@@ -10,8 +10,20 @@ function count(n: number | bigint) {
   return v;
 }
 
+export class InventoryLimitError extends Error {}
+export type InventoryLimits = {
+  maxDeletedRows?: number;
+};
+
 /** Resolve only the active snapshot. Never follow arbitrary URLs from a catalog. */
-export async function inventory(store: Store, commit: string, name: string, fields: Field[]) {
+export async function inventory(
+  store: Store,
+  commit: string,
+  name: string,
+  fields: Field[],
+  limits?: InventoryLimits,
+) {
+  check(/^[a-f0-9-]+$/i.test(commit));
   const [
     { parseIcebergJson },
     { icebergManifestList, fetchManifestEntries },
@@ -46,7 +58,8 @@ export async function inventory(store: Store, commit: string, name: string, fiel
   let remaining = 32 * 1024 * 1024;
   async function read(key: string, length?: number) {
     const size = length ?? (await store.size(key));
-    check(size !== null && count(size) > 0 && (remaining -= size) >= 0);
+    check(size !== null && count(size) > 0);
+    if ((remaining -= size) < 0) throw new InventoryLimitError("Metadata budget exceeded");
     const bytes = await store.range(key, 0, size);
     check(bytes.byteLength === size);
     return bytes;
@@ -93,6 +106,8 @@ export async function inventory(store: Store, commit: string, name: string, fiel
         );
         const file = files.get(f.referenced_data_file);
         check(file && !file.deleted && n <= file.rows);
+        if (limits?.maxDeletedRows !== undefined && deleted + n > limits.maxDeletedRows)
+          throw new InventoryLimitError("Deletion vector budget exceeded");
         puffin ??= await read(scope + "/data/deletes.puffin", size);
         check(puffin.byteLength === size);
         const positions = await puffinReadDeletionVector(puffin, {

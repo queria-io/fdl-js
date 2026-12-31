@@ -15,6 +15,20 @@ function scoped(path: string, base: string) {
 
 export function transport(url: string, { fetch: send = globalThis.fetch, token }: ResolveOptions) {
   const base = datasetRoot(url);
+  // Immutable objects only. Keep the budget local to a single authenticated reader.
+  const ranges = new Map<string, ArrayBuffer>();
+  const budget = 4 * 1024 * 1024;
+  let used = 0;
+  function remember(key: string, data: ArrayBuffer) {
+    if (data.byteLength > budget || ranges.has(key)) return;
+    for (const [oldest, bytes] of ranges) {
+      if (used + data.byteLength <= budget && ranges.size < 1024) break;
+      ranges.delete(oldest);
+      used -= bytes.byteLength;
+    }
+    ranges.set(key, data.slice(0));
+    used += data.byteLength;
+  }
   async function request(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     if (token) headers.set("Authorization", "Bearer " + token);
@@ -23,6 +37,15 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
 
   async function reader(path: string, length?: number) {
     const target = scoped(path, base);
+    // Icebird consumes the entire manifest list. Its GET also supplies the size.
+    let full: ArrayBuffer | undefined;
+    if (length === undefined && target.endsWith(".avro")) {
+      const response = await request(target);
+      if (response.status !== 200)
+        throw new FdlError("HTTP " + response.status + " reading manifest");
+      full = await response.arrayBuffer();
+      length = full.byteLength;
+    }
     if (length === undefined) {
       const response = await request(target, { method: "HEAD" });
       if (!response.ok)
@@ -34,7 +57,6 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
     const byteLength = length;
     if (!Number.isSafeInteger(byteLength) || byteLength < 0)
       throw new FdlError("invalid Iceberg size");
-    let full: ArrayBuffer | undefined;
     return {
       byteLength,
       async slice(start: number, end = byteLength) {
@@ -48,6 +70,13 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
           throw new FdlError("invalid Iceberg range");
         if (end === start) return new ArrayBuffer(0);
         if (full) return full.slice(start, end);
+        const key = target + "#" + byteLength + ":" + start + ":" + end;
+        const saved = ranges.get(key);
+        if (saved) {
+          ranges.delete(key);
+          ranges.set(key, saved);
+          return saved.slice(0);
+        }
         const response = await request(target, {
           headers: { Range: "bytes=" + start + "-" + (end - 1) },
         });
@@ -56,7 +85,9 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
         const data = await response.arrayBuffer();
         if (response.status === 200 && data.byteLength === byteLength) {
           full = data;
-          return full.slice(start, end);
+          const slice = full.slice(start, end);
+          if (!target.endsWith(".avro")) remember(key, slice);
+          return slice;
         }
         const range = response.headers.get("content-range");
         if (
@@ -65,6 +96,8 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
           (range !== null && range !== "bytes " + start + "-" + (end - 1) + "/" + byteLength)
         )
           throw new FdlError("invalid Iceberg range response");
+        // Avro already has an Icebird cachingResolver.
+        if (!target.endsWith(".avro")) remember(key, data);
         return data;
       },
     };

@@ -349,3 +349,16 @@ it("rejects a table from another commit of the same package", async () => {
   await expect(db.query('SELECT i FROM "main.gone"')).rejects.toThrow(/outside pinned commit/);
   expect(keys.some((key) => key.endsWith(".avro"))).toBe(false);
 });
+
+it("reuses the snapshot for changed filters and revalidates on reconnect", async () => {
+  const keys = serve();
+  const db = await connect(root, { version: "^2", token: "test" });
+  const sql = 'SELECT i FROM "main.gone" WHERE i >= ';
+  expect(await (await db.query(sql + "5")).toArray()).toHaveLength(5);
+  const count = keys.length;
+  expect(await (await db.query(sql + "9")).toArray()).toHaveLength(1);
+  expect(keys.slice(count)).toEqual([]);
+  const reopened = await connectCatalog(db.catalogUrl, { token: "test" });
+  await (await reopened.query(sql + "9")).toArray();
+  expect(keys.slice(count).some((key) => key.endsWith(".parquet"))).toBe(true);
+});

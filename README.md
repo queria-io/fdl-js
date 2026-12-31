@@ -27,6 +27,8 @@ Quote each schema and table together. All tables use one commit. A connection op
 
 Consume a result once with `toArray()`, `toColumns()` or `for await (const batch of result.batches())`. SQL support follows Squirreling. Exact comparisons use integer decimals and epoch microseconds. Projected decimals are fixed-point strings and projected timestamps are JavaScript Dates with millisecond precision. A query that uses a decimal column, or compares, groups or sorts by a timestamp column, is a single SELECT. It may join tables ON a condition when it names its columns (no `*`, no USING) and no other joined table has a column of the same name. A timestamp column that the outermost SELECT only lists has no such limit. Unsupported operations on exact columns, including SUM and AVG, throw. Integer columns may return bigint.
 
+Reuse the connection for repeated queries. Each pinned dataset reader retains table metadata, Avro objects and up to 4 MiB (1,024 entries) of other byte ranges in memory. SQL runs again on each call. Use a separate connection per user and reopen when permissions or credentials change. In Workers, reuse the connection within one request.
+
 For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
 
 ## Join datasets

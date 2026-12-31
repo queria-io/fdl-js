@@ -3,6 +3,15 @@ name: Stage npm release
 # Dispatch from main and separately approve the staged release on npm.
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "npm tag (next uses the pinned preview, latest uses main)"
+        type: choice
+        required: true
+        default: next
+        options:
+          - next
+          - latest
 
 permissions:
   contents: read
@@ -18,9 +27,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      SOURCE_SHA: ${{ inputs.channel == 'next' && '31d704d1f141b21ca857f1c6b9b3e67833fb54e2' || github.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
@@ -33,12 +46,17 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: bash test/pack.sh
-      - name: Stage 0.36.0 with the latest tag
+      - name: Verify source and package before staging
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           node --input-type=commonjs <<'NODE'
           const { name, version, publishConfig } = require('./package.json')
-          if (name !== '@queria-io/fdl' || version !== '0.36.0' || publishConfig.tag !== 'latest') {
-            throw new Error('Expected @queria-io/fdl@0.36.0 with the latest tag')
+          const tag = process.env.CHANNEL
+          const expected = tag === 'next' ? '0.36.0-next.0' : tag === 'latest' ? '0.36.0' : null
+          if (!expected || name !== '@queria-io/fdl' || version !== expected || publishConfig.tag !== tag) {
+            throw new Error(`Unexpected release: ${name}@${version} for ${tag}`)
           }
+          console.log(`Staging ${name}@${version} from ${process.env.SOURCE_SHA} with tag ${tag}`)
           NODE
-          npx --yes npm@12.2.2 stage publish --tag latest
+      - name: Stage on npm
+        run: npx --yes npm@12.2.2 stage publish --tag "$CHANNEL"

@@ -59,4 +59,8 @@ For private packages, pass `{ token, fetch }` to `resolve()` as needed. The fetc
 
 Version 0.36.0 exports only the root entry point. Replace the former SQL subpath or low-level readers with a separate Iceberg client. Precision, filters, deletion handling and result formats depend on that client. Validate decimal and timestamp behavior before migrating. SQL OFFSET does not identify physical row positions. Keep position indexes tied to their exact snapshot and data files.
 
-Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`. The manual release workflow stages `0.36.0` with the npm tag `latest`. A maintainer approves publication separately on npm.
+Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`.
+
+## Staging a release
+
+Run `Stage npm release` manually from `main`. The default channel `next` checks out [31d704d](https://github.com/queria-io/fdl-js/commit/31d704d1f141b21ca857f1c6b9b3e67833fb54e2) and stages `0.36.0-next.0`. Explicitly select `latest` to stage `0.36.0` from the main commit selected at dispatch. Each run verifies the commit, package name, version and tag. A maintainer approves each publication separately on npm.

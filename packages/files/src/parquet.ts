@@ -239,8 +239,24 @@ const deletedPositions = async (
   options: OpenOptions,
 ): Promise<Set<number>> => {
   const parquet = await openParquet(store, deletes, options);
-  const rows = await readRows<{ pos: number | bigint }>(parquet, { columns: ["pos"] });
-  return new Set(rows.map((r) => Number(r.pos)));
+  if (Number(parquet.metadata.num_rows) !== deletes.rows)
+    throw new FdlError("Delete count differs from the manifest");
+  const rows = await readRows<{ pos: unknown }>(parquet, { columns: ["pos"] });
+  if (rows.length !== deletes.rows) throw new FdlError("Incomplete delete count");
+  const positions = new Set<number>();
+  for (const { pos } of rows) {
+    // Never coerce null or a numeric string into a physical row number.
+    const index = typeof pos === "bigint" ? Number(pos) : pos;
+    if (
+      typeof index !== "number" ||
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      positions.has(index)
+    )
+      throw new FdlError("Invalid or duplicate delete position");
+    positions.add(index);
+  }
+  return positions;
 };
 
 /**
@@ -249,7 +265,7 @@ const deletedPositions = async (
  */
 export const openParquet = async (
   store: Store,
-  { key, bytes, deletes, columns, deleted: vector }: DataFile,
+  { key, bytes, rows, deletes, columns, deleted: vector }: DataFile,
   options: OpenOptions = {},
 ): Promise<ParquetFile> => {
   const { cache, onRead } = options;
@@ -268,6 +284,14 @@ export const openParquet = async (
     footer().then(parquetMetadata),
     vector ?? (deletes ? deletedPositions(store, deletes, options) : undefined),
   ]);
+  if (deleted) {
+    if (!Number.isSafeInteger(rows) || rows !== Number(metadata.num_rows))
+      throw new FdlError("Data row count differs from the manifest");
+    for (const position of deleted) {
+      if (!Number.isSafeInteger(position) || position < 0 || position >= rows)
+        throw new FdlError("Invalid delete position for data file");
+    }
+  }
   return {
     key,
     file,

@@ -8,6 +8,7 @@ import {
   InventoryLimitError,
   resolveTableFiles,
   open,
+  openParquet,
   readTable,
   rowCount,
   tableFiles,
@@ -125,4 +126,42 @@ test("resolve one pinned table with a deletion budget before reading vectors", a
   assert.ok(!reads.some((key) => key.endsWith(".puffin")));
   const active = await resolveTableFiles(restricted, descriptor, "sales", { maxDeletedRows: 2 });
   assert.deepEqual(active, tableFiles(await open(store), "sales"));
+});
+
+test("legacy position deletes reject invalid rows instead of dropping or restoring data", async () => {
+  // hyparquet-writer, uncompressed INT32 column "pos", no statistics.
+  // The two values [1, 2] begin at byte 27. Reuse this two-row file as the data file.
+  const data = Buffer.from(
+    "UEFSMRUGFRQVFFwVBBUAFQQVABUEFQAAAAMDAQAAAAIAAAAVBBksSARyb290FQIAFQIlAhgDcG9zABYEGRwZHCYIHBUCGRUAGRgDcG9zFQAWBBY+Fj4mCAAAFj4WBDY+ACgJaHlwYXJxdWV0GRwcAAAATwAAAFBBUjE=",
+    "base64",
+  );
+  const withNull = Buffer.from(
+    "UEFSMRUGFQwVDFwVBBUCFQQVABUEFQAAAAMCAgAAABUEGSxIBHJvb3QVAgAVAiUCGANwb3MAFgQZHBkcJggcFQIZFQAZGANwb3MVABYEFjYWNiYIAAAWNhYENjYAKAloeXBhcnF1ZXQZHBwAAABPAAAAUEFSMQ==",
+    "base64",
+  );
+  const positions = (first, second) => {
+    const bytes = Buffer.from(data);
+    bytes.writeInt32LE(first, 27);
+    bytes.writeInt32LE(second, 31);
+    return bytes;
+  };
+  const read = (bytes, count = 2, rows = 2) =>
+    openParquet(
+      {
+        range: async (key, offset, length) =>
+          Uint8Array.from((key === "data" ? data : bytes).subarray(offset, offset + length)).buffer,
+      },
+      {
+        key: "data",
+        rows,
+        bytes: data.length,
+        deletes: { key: "delete", bytes: bytes.length, rows: count },
+      },
+    );
+  assert.deepEqual((await read(positions(1, 0))).deleted, new Set([1, 0]));
+  for (const invalid of [withNull, positions(-1, 1), positions(0, 2), positions(1, 1)]) {
+    await assert.rejects(read(invalid), /delete position/i);
+  }
+  await assert.rejects(read(positions(0, 1), 1), /delete count/i);
+  await assert.rejects(read(positions(0, 2), 2, 3), /row count/i);
 });

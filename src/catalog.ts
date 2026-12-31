@@ -11,7 +11,11 @@ function record(value: unknown): value is Record<string, unknown> {
 
 // Icebird 0.10's REST client uses global fetch. Use the same transport for
 // catalog JSON and objects, retaining Icebird's lossless snapshot ID parser.
-export async function catalogAt(url: string, { request }: ReturnType<typeof transport>) {
+export async function catalogAt(
+  url: string,
+  { request }: ReturnType<typeof transport>,
+  configSignal?: AbortSignal,
+) {
   const base = url + "/v1/";
   async function get(path: string, signal?: AbortSignal) {
     const response = await request(base + path, { signal });
@@ -21,7 +25,7 @@ export async function catalogAt(url: string, { request }: ReturnType<typeof tran
     if (!record(body)) throw new FdlError("Invalid Iceberg REST response");
     return body;
   }
-  const { defaults = {}, overrides = {} } = await get("config");
+  const { defaults = {}, overrides = {} } = await get("config", configSignal);
   if (!record(defaults) || !record(overrides)) throw new FdlError("Invalid catalog configuration");
   const prefix = overrides.prefix ?? defaults.prefix ?? "";
   if (

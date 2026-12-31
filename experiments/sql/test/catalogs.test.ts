@@ -68,3 +68,72 @@ it("validates every name and checks cancellation before sending requests", async
   ).rejects.toThrow();
   expect(calls).toHaveLength(0);
 });
+
+it.each([
+  'SELECT id FROM "b.main.precise" WHERE amount = 1234567890123456.01',
+  "SELECT id FROM \"b.main.precise\" WHERE stamp > timestamp '1969-12-31 23:59:59.999999'",
+  'SELECT SUM(amount) FROM "b.main.precise"',
+  'SELECT MAX(instant) FROM "b.main.precise"',
+  'SELECT t.n FROM "a.geo.town" t JOIN "b.main.precise" p ON t.n=p.amount',
+  'SELECT t.n FROM "a.geo.town" t JOIN "b.main.precise" p ON t.n=p.stamp',
+])("fails before scanning lossy values: %s", async (query) => {
+  const calls = serve();
+  await expect(queryCatalogs({ catalogs, query })).rejects.toThrow(/precision/i);
+  expect(calls.every((url) => url.startsWith(root + "rest/"))).toBe(true);
+});
+
+it("keeps tokens and injected fetch scoped to each endpoint including object reads", async () => {
+  serve();
+  const read = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      throw new Error("unexpected global request");
+    }),
+  );
+  const signal = new AbortController().signal;
+  const seen: string[] = [];
+  const endpoint = (token: string) => ({
+    url: catalogs.a,
+    token,
+    fetch: (url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + token);
+      expect(init?.signal).toBe(signal);
+      seen.push(token + ":" + url);
+      return read(url, init);
+    },
+  });
+  const rows = await collect(
+    await queryCatalogs({
+      catalogs: { a: endpoint("one"), b: endpoint("two") },
+      signal,
+      query:
+        'SELECT t.n FROM "a.geo.town" t JOIN "b.geo.town" s ON t.n=s.n WHERE t.n IN (1,2) ORDER BY t.n',
+    }),
+  );
+  expect(rows).toEqual([{ n: 1n }, { n: 2n }]);
+  for (const token of ["one", "two"]) {
+    const calls = seen.filter((key) => key.startsWith(token + ":"));
+    expect(calls.some((key) => key.endsWith("/config"))).toBe(true);
+    expect(calls.some((key) => key.endsWith(".parquet"))).toBe(true);
+  }
+});
+
+it("aborts an in-flight table request on a supplied context", async () => {
+  serve();
+  const ctx = await restCatalogConnect({ url: catalogs.a });
+  const controller = new AbortController();
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    expect(init.signal).toBe(controller.signal);
+    controller.abort(new Error("cancel load"));
+    init.signal?.throwIfAborted();
+  });
+  await expect(
+    queryCatalogs({
+      catalogs: { a: ctx },
+      query: 'SELECT n FROM "a.geo.town"',
+      signal: controller.signal,
+    }),
+  ).rejects.toThrow("cancel load");
+  expect(ctx.requestInit?.signal).toBeUndefined();
+});

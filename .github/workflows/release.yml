@@ -1,17 +1,24 @@
 name: Stage npm release
 
-# Dispatch from main and separately approve the staged release on npm.
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: "Base version (X.Y.Z, without a prerelease suffix)"
+        type: string
+        required: true
       channel:
-        description: "npm tag (next uses the pinned preview, latest uses main)"
+        description: "npm tag"
         type: choice
         required: true
         default: next
         options:
           - next
           - latest
+      commit:
+        description: "Optional full commit SHA from main history (blank uses main)"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -21,42 +28,90 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  stage:
+  build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      CHANNEL: ${{ inputs.channel }}
-      SOURCE_SHA: ${{ inputs.channel == 'next' && '31d704d1f141b21ca857f1c6b9b3e67833fb54e2' || github.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Select a commit reachable from the dispatch SHA
+        env:
+          SOURCE_SHA: ${{ inputs.commit || github.sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git cat-file -t "$SOURCE_SHA")" = commit
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          git worktree add --detach candidate "$SOURCE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "Source: $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
-      - run: bash test/pack.sh
-      - name: Verify source and package before staging
+          cache-dependency-path: candidate/pnpm-lock.yaml
+      - run: node --test .github/scripts/check-release.mjs
+      - name: Compute version from published releases
+        id: package
+        working-directory: candidate
+        env:
+          BASE_VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          npm view @queria-io/fdl versions --json --prefer-online > "$RUNNER_TEMP/versions.json"
+          version=$(node ../.github/scripts/release.mjs "$RUNNER_TEMP/versions.json")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Package: @queria-io/fdl@$version ($CHANNEL)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and test the selected source
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm check
+          pnpm typecheck
+          pnpm test
+          pnpm build
+          pnpm pack --pack-destination "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/queria-io-fdl-$VERSION.tgz" "$RUNNER_TEMP/package.tgz"
+          bash ../test/pack.sh "$RUNNER_TEMP/package.tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package.tgz
+          if-no-files-found: error
+          retention-days: 1
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+
+  stage:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - name: Verify and stage the tested tarball
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          tar -xOf package.tgz package/package.json > manifest.json
           node --input-type=commonjs <<'NODE'
-          const { name, version, publishConfig } = require('./package.json')
-          const tag = process.env.CHANNEL
-          const expected = tag === 'next' ? '0.36.0-next.0' : tag === 'latest' ? '0.36.0' : null
-          if (!expected || name !== '@queria-io/fdl' || version !== expected || publishConfig.tag !== tag) {
-            throw new Error(`Unexpected release: ${name}@${version} for ${tag}`)
+          const { name, version, publishConfig } = require('./manifest.json')
+          const { VERSION, CHANNEL } = process.env
+          if (name !== '@queria-io/fdl' || !VERSION || version !== VERSION ||
+              publishConfig?.tag !== CHANNEL || publishConfig.access !== 'public') {
+            throw new Error('Unexpected package, version, tag or access')
           }
-          console.log(`Staging ${name}@${version} from ${process.env.SOURCE_SHA} with tag ${tag}`)
           NODE
-      - name: Stage on npm
-        run: npx --yes npm@12.2.2 stage publish --tag "$CHANNEL"
+          npx --yes npm@12.2.2 stage publish ./package.tgz --access public --tag "$CHANNEL"

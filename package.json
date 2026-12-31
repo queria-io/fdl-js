@@ -1,6 +1,6 @@
 {
   "name": "@queria-io/fdl",
-  "version": "0.36.0",
+  "version": "0.0.0-semantic-release",
   "description": "Query versioned FDL datasets with SQL over pinned Iceberg REST catalogs",
   "keywords": [
     "data-package",
@@ -55,6 +55,45 @@
     "typescript": "^5.7.4",
     "vite": "^8.4.6",
     "vitest": "^4.1.0"
+  },
+  "release": {
+    "branches": [
+      "main"
+    ],
+    "plugins": [
+      [
+        "@semantic-release/commit-analyzer",
+        {
+          "preset": "conventionalcommits",
+          "releaseRules": [
+            {
+              "breaking": true,
+              "release": "minor"
+            }
+          ]
+        }
+      ],
+      [
+        "@semantic-release/release-notes-generator",
+        {
+          "preset": "conventionalcommits"
+        }
+      ],
+      [
+        "@semantic-release/npm",
+        {
+          "npmPublish": false
+        }
+      ],
+      [
+        "@semantic-release/github",
+        {
+          "successComment": false,
+          "failComment": false,
+          "releasedLabels": false
+        }
+      ]
+    ]
   },
   "engines": {
     "node": ">=20"

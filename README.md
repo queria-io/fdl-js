@@ -31,6 +31,10 @@ Reuse the connection for repeated queries. Each pinned dataset reader retains ta
 
 By default each requested range is read separately. To trade extra bytes for fewer requests, use `connect(url, { coalesceRanges: true })` or `connectCatalog(url, { coalesceRanges: true })`. For multiple packages set the option on each source that should use it. Only concurrent reads on the same Parquet file handle can combine. Sequential reads and Icebird's Bloom filter policy stay unchanged.
 
+For repeated pages on the same connection, try `connect(url, { sortCacheBytes: 32 * 1024 * 1024 })`. This also works with `connectCatalog` or per source. The default is zero. Each pinned reader keeps one completed index of decoded keys and stable ranks for both directions. Sorting another column or table can replace it. Equal keys keep scan order. Building the index can slow the first page and increase peak memory. The budget estimates retained index size, including string content. It does not cap process memory or temporary allocations.
+
+Use a single unfiltered table with a known live row count, plain columns or `*`, one unqualified int, long or string sort key and `LIMIT` from 1 to 4096 with optional `OFFSET`. For example, use `SELECT * FROM "main.items" ORDER BY id LIMIT 100 OFFSET 100`. Unsupported queries and over-budget indexes use the regular SQL path. The reader still fetches missing display data. Range coalescing is independent.
+
 For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
 
 ## Cancel a read

@@ -1,3 +1,4 @@
+import { rankedPage, sortCache, type SortOptions } from "./sort-cache.js";
 import { icebergDataSource } from "icebird";
 import { executeSql, extractTables, parseSql } from "squirreling";
 import { openCatalog } from "./resolver.js";
@@ -17,6 +18,7 @@ import { type RangeOptions } from "./transport.js";
 export type { SqlResult, ColumnData, Columns } from "./result.js";
 
 export type DatasetSource = RangeOptions &
+  SortOptions &
   (
     | ({ url: string } & ResolveOptions)
     | ({ from: Dataset; dependency: string; trustedRoot?: string } & RequestOptions)
@@ -52,18 +54,21 @@ async function pin(source: DatasetSource): Promise<Dataset> {
 async function open(source: DatasetSource) {
   const dataset = await pin(source);
   const reader = await openCatalog(dataset.catalogUrl, source);
-  return { dataset, reader };
+  return { dataset, reader: { ...reader, sort: sortCache(source.sortCacheBytes) } };
 }
 
 /** Each connection fixes all its snapshots before the first query. */
-export function connect(url: string, options?: ResolveOptions & RangeOptions): Promise<Connection>;
+export function connect(
+  url: string,
+  options?: ResolveOptions & RangeOptions & SortOptions,
+): Promise<Connection>;
 export function connect(
   sources: Readonly<Record<string, DatasetSource>>,
   options?: Cancellation,
 ): Promise<MultiConnection>;
 export async function connect(
   input: string | Readonly<Record<string, DatasetSource>>,
-  options: ResolveOptions & RangeOptions = {},
+  options: ResolveOptions & RangeOptions & SortOptions = {},
 ): Promise<Connection | MultiConnection> {
   if (typeof input === "string") {
     const dataset = await resolve(input, options);
@@ -106,8 +111,11 @@ export async function connect(
 }
 
 /** Use a pinned FDL REST endpoint without reading package metadata. */
-export async function connectCatalog(url: string, options: RequestOptions & RangeOptions = {}) {
-  const reader = await openCatalog(url, options);
+export async function connectCatalog(
+  url: string,
+  options: RequestOptions & RangeOptions & SortOptions = {},
+) {
+  const reader = { ...(await openCatalog(url, options)), sort: sortCache(options.sortCacheBytes) };
   return {
     commit: reader.commit,
     catalogUrl: reader.catalogUrl,
@@ -115,7 +123,7 @@ export async function connectCatalog(url: string, options: RequestOptions & Rang
   };
 }
 
-type Reader = Awaited<ReturnType<typeof openCatalog>>;
+type Reader = Awaited<ReturnType<typeof openCatalog>> & { sort: ReturnType<typeof sortCache> };
 
 function queryWith(route: (ref: string) => { reader: Reader; table: string }): Query["query"] {
   return async (query, { signal } = {}) => {
@@ -135,6 +143,7 @@ function queryWith(route: (ref: string) => { reader: Reader; table: string }): Q
       statement,
       inputs.map((i) => i.metadata),
     );
+    let execution = plan.rewritten ?? statement;
     const tables = Object.fromEntries(
       await Promise.all(
         inputs.map(async ({ ref, metadata, resolver }) => {
@@ -145,13 +154,26 @@ function queryWith(route: (ref: string) => { reader: Reader; table: string }): Q
                 metadata,
                 resolver,
               });
+          if (inputs.length === 1 && !plan.exact && source.prepareScan && source.schema) {
+            const { reader, table } = refs[0];
+            const page = await rankedPage(
+              reader.sort,
+              statement,
+              table,
+              metadata,
+              { schema: source.schema, numRows: source.numRows, prepareScan: source.prepareScan },
+              signal,
+            );
+            if (page) {
+              execution = page.query;
+              return [ref, page.source] as const;
+            }
+          }
           return [ref, source] satisfies [string, typeof source];
         }),
       ),
     );
     signal?.throwIfAborted();
-    return wrapResult(
-      plan.project(executeSql({ tables, query: plan.rewritten ?? statement, signal })),
-    );
+    return wrapResult(plan.project(executeSql({ tables, query: execution, signal })));
   };
 }

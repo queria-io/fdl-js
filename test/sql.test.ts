@@ -395,3 +395,20 @@ it("keeps deletes and filtering intact with range coalescing enabled", async () 
     expect((await result.toArray()).map((r) => Number(r.i))).toEqual([5, 6]);
   }
 });
+
+it("paginates a pinned table across files and falls back for filters and deletes", async () => {
+  serve();
+  const plain = await connect(root, { token: "test" });
+  const cached = await connectCatalog(plain.catalogUrl, { token: "test", sortCacheBytes: 4096 });
+  for (const sql of [
+    'SELECT * FROM "main.renamed" ORDER BY b DESC LIMIT 8 OFFSET 2',
+    'SELECT c FROM "main.renamed" ORDER BY b LIMIT 3 OFFSET 10',
+    'SELECT b FROM "main.renamed" ORDER BY b LIMIT 3 OFFSET 20',
+    'SELECT b FROM "main.renamed" WHERE b > 3 ORDER BY b DESC LIMIT 4',
+    'SELECT i FROM "main.gone" ORDER BY i LIMIT 8',
+    'SELECT x FROM "main.empty" ORDER BY x LIMIT 10',
+  ])
+    expect(await (await cached.query(sql)).toArray()).toEqual(
+      await (await plain.query(sql)).toArray(),
+    );
+});

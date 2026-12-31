@@ -1,299 +1,203 @@
-// Find a published version in a dataset's version list and list the data files of its tables from
-// the commit manifest. The Iceberg metadata is never opened
-import { NotFoundError, type Store } from "./store.js";
-
+/** A package or version could not be resolved. */
 export class FdlError extends Error {}
 
-/** The version's data was deleted: the version is expired or withdrawn */
+/** The version's data expired or was withdrawn. */
 export class ExpiredError extends FdlError {}
 
-/** The version list, the only file of a dataset that readers find versions in */
-const LIST = "datapackage.json";
-
-/** The schemas of the commit manifests this reader knows: FDL 2.0, and the previews before it */
-const SCHEMA = /\/(schemas\/v2\/manifest|profiles\/2\/datapackage)\.json$/;
-
-/** A column, or a field inside one, in a manifest */
-export type Field = {
-  /** A field inside a list or a map has none */
-  name?: string;
-  /** The field_id the column has in every data file */
-  "fdl:id": number;
-  /** The Iceberg type */
-  "fdl:type": string;
-  "fdl:fields"?: Field[];
-  "fdl:element"?: Field;
-  "fdl:key"?: Field;
-  "fdl:value"?: Field;
-  [k: string]: unknown;
-};
-
-export type FileEntry = {
-  path: string;
-  bytes: number;
-  rows: number;
-  hash?: string;
-  deletes?: { path: string; bytes: number; rows: number; hash?: string };
-  [k: string]: unknown;
-};
-
-/**
- * A table, or a document, which has a path and no data files. A table has the paths of its data files
- * only where any Parquet reader can read them as they are, so find them with tableFiles
- */
 export type Resource = {
   name: string;
+  type?: string;
   path?: string | string[];
-  schema?: { fields: Field[] };
-  "fdl:files"?: FileEntry[];
-  [k: string]: unknown;
+  [key: string]: unknown;
 };
 
-/** A commit manifest (datapackage-<ID>.json, or commits/<ID>.json before FDL 2.0) */
 export type Manifest = {
   $schema: string;
-  name: string;
-  /** The dataset's ID */
   id?: string;
-  /** The dataset's ID before FDL 2.0 */
-  "fdl:id"?: string;
+  name: string;
   "fdl:commit": string;
   created: string;
   resources: Resource[];
-  [k: string]: unknown;
+  [key: string]: unknown;
 };
 
-/** One version of a dataset */
-export type Version = {
-  /** The commit ID, which names the content */
-  commit: string;
-  /** The version number. A commit that is not published has none */
-  number?: string;
-  /** When the commit was made (ISO 8601) */
-  created: string;
-  manifest: Manifest;
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+export type ResolveOptions = {
+  /** Used for every package, catalog, manifest and data request on this connection. */
+  fetch?: Fetch;
+  /** latest (default), an exact version, an FDL caret range or a commit ID. */
+  version?: string;
+  /** Bearer token for this dataset, without the Bearer prefix. */
+  token?: string;
 };
 
-/** A column of a table. id is the field_id it has in every data file */
-export type Column = { id: number; name: string; type: string; children?: Column[] };
-
-/** A data file to read: its key in the store, and its rows and size from the manifest */
-export type DataFile = {
-  key: string;
-  rows: number;
-  bytes: number;
-  /** The file that lists the positions of the data file's deleted rows */
-  deletes?: { key: string; rows: number; bytes: number };
-  /** The table's columns, to find them in the file by field_id */
-  columns?: Column[];
+export type Dataset = {
+  /** Undefined for unpublished commits. */
+  readonly version: string | undefined;
+  readonly commit: string;
+  /** Iceberg REST catalog pinned to this commit. */
+  readonly catalogUrl: string;
+  /** Read the package description separately from table data. */
+  describe(): Promise<Manifest>;
 };
 
-/** A version in the version list */
+export function datasetRoot(url: string): string {
+  let root: URL;
+  try {
+    root = new URL(url);
+  } catch {
+    throw new FdlError("invalid dataset URL");
+  }
+  if (
+    !["https:", "http:"].includes(root.protocol) ||
+    root.username ||
+    root.password ||
+    root.href.includes("?") ||
+    root.href.includes("#")
+  )
+    throw new FdlError("expected an HTTP(S) dataset URL without credentials, query or fragment");
+  return root.href.endsWith("/") ? root.href : root.href + "/";
+}
+
+export function authInit(token?: string): RequestInit {
+  return { redirect: "error", headers: token ? { Authorization: "Bearer " + token } : {} };
+}
+
 type Listed = {
-  path: string;
+  path?: string;
   "fdl:version": string;
   "fdl:commit": string;
   "fdl:expired"?: string;
   "fdl:withdrawn"?: string;
 };
 
-const COMMIT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const COMMIT = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-// A relative path that stays under the root: no control characters (URLs drop tabs and newlines),
-// backslashes, query or fragment, and no empty, "." or ".." segment. Dot segments are also caught
-// percent-encoded, since URLs resolve %2e%2e as ..
-const safe = (path: string) =>
-  path !== "" &&
-  ![...path].some((c) => c < " " || c === "\u007f" || c === "\\" || c === "?" || c === "#") &&
-  path
-    .replace(/%2e/gi, ".")
-    .split("/")
-    .every((part) => part !== "" && part !== "." && part !== ".." && !/%(2f|5c)/i.test(part));
+function numbers(version: string): number[] | undefined {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return;
+  const parts = version.split(".").map(Number);
+  return parts.every(Number.isSafeInteger) ? parts : undefined;
+}
 
-/** The key of a path the dataset names, which must stay under its root */
-const keyOf = (path: string, what: string): string => {
-  if (!safe(path)) throw new FdlError(`${what} names a file outside the dataset: ${path}`);
-  return path;
-};
+const compare = (a: number[], b: number[]) =>
+  a.reduce((order, n, i) => order || n - (b[i] ?? 0), 0);
 
-/** The three numbers of a version number, or undefined when it is not one that FDL gives */
-const numbers = (version: string): number[] | undefined =>
-  /^\d+\.\d+\.\d+$/.test(version) ? version.split(".").map(Number) : undefined;
-
-const compare = (a: number[], b: number[]): number =>
-  a.reduce((order, n, i) => order || n - b[i]!, 0);
-
-/** Whether a version number is one that rev ("latest", "1.4.27" or "^1.4") asks for */
-const asked = (rev: string): ((version: number[]) => boolean) => {
-  if (rev === "latest") return () => true;
-  const exact = numbers(rev);
+function matches(revision: string): (v: number[]) => boolean {
+  if (revision === "latest") return () => true;
+  const exact = numbers(revision);
   if (exact) return (v) => compare(v, exact) === 0;
-  const range = /^\^(\d+(?:\.\d+){0,2})$/.exec(rev)?.[1]?.split(".").map(Number);
-  if (!range) throw new FdlError(`not a version: ${rev}`);
-  const from = [...range, 0, 0].slice(0, 3);
-  return (v) => v[0] === from[0] && compare(v, from) >= 0;
-};
+  // FDL caret ranges stay in the requested major, with omitted parts filled by zero.
+  const range = /^\^(\d+(?:\.\d+){0,2})$/.exec(revision)?.[1]?.split(".").map(Number);
+  if (!range?.every(Number.isSafeInteger)) throw new FdlError("invalid version " + revision);
+  const min = [...range, 0, 0].slice(0, 3);
+  return (v) => v[0] === min[0] && compare(v, min) >= 0;
+}
 
-/**
- * The error for a file that a dataset of FDL v2 has. Where fdl.json is there instead, it says which
- * version of this package reads the dataset. Where both are there, the dataset moved to v2 in place
- */
-const missing = async (store: Store, key: string): Promise<Error> => {
-  const [v1, v2] = await Promise.all(
-    ["fdl.json", LIST].map((k) => store.text(k).catch(() => null)),
-  );
-  return v1 === null || v2 !== null
-    ? new NotFoundError(key)
-    : new FdlError(
-        "this dataset is published with FDL v1 (fdl.json), which version 0.32 of this package reads: npm install @queria-io/fdl@0.32",
-      );
-};
-
-const readList = async (store: Store): Promise<Listed[] | null> => {
-  const text = await store.text(LIST);
-  if (text === null) return null;
-  const { resources } = JSON.parse(text) as { resources?: Listed[] };
-  if (!Array.isArray(resources)) throw new FdlError(`${LIST} is not a version list`);
-  return resources;
-};
-
-const checkLive = (v: Listed): Listed => {
-  if (v["fdl:withdrawn"] !== undefined)
-    throw new ExpiredError(`version ${v["fdl:version"]} is withdrawn: ${v["fdl:withdrawn"]}`);
-  if (v["fdl:expired"] !== undefined)
-    throw new ExpiredError(`version ${v["fdl:version"]} expired at ${v["fdl:expired"]}`);
-  return v;
-};
-
-const isLive = (v: Listed) => v["fdl:withdrawn"] === undefined && v["fdl:expired"] === undefined;
-
-/** The version in the list that rev asks for: the highest one whose data is still there */
-const resolve = async (store: Store, rev: string): Promise<Listed> => {
-  const wanted = asked(rev);
-  const list = await readList(store);
-  if (!list) throw await missing(store, LIST);
+function select(list: Listed[], revision: string): Listed {
+  const wanted = matches(revision);
   const found = list
     .flatMap((v) => {
-      const n = numbers(v["fdl:version"]);
-      return n && wanted(n) ? [{ v, n }] : [];
+      const parts = numbers(v["fdl:version"]);
+      return parts && wanted(parts) ? [{ v, parts }] : [];
     })
-    .sort((a, b) => compare(b.n, a.n))
-    .map(({ v }) => v);
-  const version = found.find(isLive) ?? found[0];
-  if (!version) throw new FdlError(`no version ${rev}`);
-  return checkLive(version);
-};
+    .sort((a, b) => compare(b.parts, a.parts));
+  const best =
+    found.find(({ v }) => v["fdl:withdrawn"] === undefined && v["fdl:expired"] === undefined) ??
+    found[0];
+  if (!best) throw new FdlError("no version " + revision);
+  return best.v;
+}
 
-/** Reads a manifest at key, or at another place where it may be instead */
-const readManifest = async (
-  store: Store,
-  commit: string,
-  key: string,
-  other?: string,
-): Promise<Manifest> => {
-  const text = await store.text(key);
-  if (text === null) {
-    if (other !== undefined) return readManifest(store, commit, other);
-    throw await missing(store, key);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isListed(value: unknown): value is Listed {
+  return (
+    isRecord(value) &&
+    typeof value["fdl:version"] === "string" &&
+    typeof value["fdl:commit"] === "string" &&
+    (value.path === undefined || typeof value.path === "string") &&
+    (value["fdl:withdrawn"] === undefined || typeof value["fdl:withdrawn"] === "string") &&
+    (value["fdl:expired"] === undefined || typeof value["fdl:expired"] === "string")
+  );
+}
+
+function isResource(value: unknown): value is Resource {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.type === undefined || typeof value.type === "string") &&
+    (value.path === undefined ||
+      typeof value.path === "string" ||
+      (Array.isArray(value.path) && value.path.every((p) => typeof p === "string")))
+  );
+}
+
+function isManifest(body: Record<string, unknown>, commit: string): body is Manifest {
+  return (
+    body["fdl:commit"] === commit &&
+    typeof body.$schema === "string" &&
+    (body.$schema.endsWith("/schemas/v2/manifest.json") ||
+      body.$schema.endsWith("/profiles/2/datapackage.json")) &&
+    (body.id === undefined || typeof body.id === "string") &&
+    typeof body.name === "string" &&
+    typeof body.created === "string" &&
+    Array.isArray(body.resources) &&
+    body.resources.every(isResource)
+  );
+}
+
+/** Resolve a version once. A published version needs just the version list. */
+export async function resolve(
+  url: string,
+  { version = "latest", token, fetch: request = globalThis.fetch }: ResolveOptions = {},
+): Promise<Dataset> {
+  const root = datasetRoot(url);
+  async function documentAt(key: string) {
+    const response = await request(root + key, authInit(token));
+    if (response.status === 404) return;
+    if (!response.ok) throw new FdlError("HTTP " + response.status + " reading " + key);
+    const body: unknown = await response.json();
+    if (!isRecord(body)) throw new FdlError("invalid " + key);
+    return body;
   }
-  const manifest = JSON.parse(text) as Manifest;
-  // Withdrawing a version replaces its manifest with a record of the reason
-  if (manifest["fdl:withdrawn"] !== undefined)
-    throw new ExpiredError(`commit ${commit} is withdrawn: ${String(manifest["fdl:withdrawn"])}`);
-  if (!SCHEMA.test(manifest.$schema))
-    throw new FdlError(`${key} follows ${manifest.$schema}, unknown to this reader`);
-  if (manifest["fdl:commit"] !== commit)
-    throw new FdlError(`${key} holds commit ${manifest["fdl:commit"]}`);
-  return manifest;
-};
 
-/** Reads the manifest of a version in the list */
-const readListed = async (store: Store, listed: Listed): Promise<Version> => {
-  const commit = listed["fdl:commit"];
-  const manifest = await readManifest(store, commit, keyOf(listed.path, LIST));
-  return { commit, number: listed["fdl:version"], created: manifest.created, manifest };
-};
+  const catalog = await documentAt("datapackage.json");
+  const list = catalog ? catalog.resources : [];
+  if (!Array.isArray(list) || !list.every(isListed)) throw new FdlError("invalid version list");
+  const entry = COMMIT.test(version)
+    ? list.find((v) => v["fdl:commit"] === version)
+    : select(list, version);
+  if (entry?.["fdl:withdrawn"] !== undefined)
+    throw new ExpiredError("version withdrawn: " + entry["fdl:withdrawn"]);
+  if (entry?.["fdl:expired"] !== undefined)
+    throw new ExpiredError("version expired at " + entry["fdl:expired"]);
+  const commit = entry?.["fdl:commit"] ?? version;
+  if (!COMMIT.test(commit)) throw new FdlError("invalid commit in version list");
 
-/** Reads the manifest of a commit that is not in the list, from where FDL 2.0 or a preview puts it */
-const readUnlisted = async (store: Store, commit: string): Promise<Version> => {
-  const manifest = await readManifest(
-    store,
-    commit,
-    `datapackage-${commit}.json`,
-    `commits/${commit}.json`,
-  );
-  return { commit, created: manifest.created, manifest };
-};
+  async function describe(): Promise<Manifest> {
+    // Only accept the two known paths for this ID, never arbitrary URLs from JSON.
+    const current = "datapackage-" + commit + ".json";
+    const legacy = "commits/" + commit + ".json";
+    const key = entry?.path === legacy ? legacy : current;
+    const body = (await documentAt(key)) ?? (await documentAt(key === legacy ? current : legacy));
+    if (!body) throw new FdlError("missing " + key);
+    if (body["fdl:withdrawn"] !== undefined)
+      throw new ExpiredError("commit withdrawn: " + String(body["fdl:withdrawn"]));
+    if (body["fdl:expired"] !== undefined)
+      throw new ExpiredError("commit expired: " + String(body["fdl:expired"]));
+    if (!isManifest(body, commit)) throw new FdlError("invalid manifest for " + commit);
+    return body;
+  }
 
-/** Reads a commit by its ID. It may be one that is pushed and not published */
-const openCommit = async (store: Store, commit: string): Promise<Version> => {
-  const listed = (await readList(store))?.find((v) => v["fdl:commit"] === commit);
-  return listed ? readListed(store, checkLive(listed)) : readUnlisted(store, commit);
-};
-
-/** The commit that rev names now. Throws ExpiredError when its data was deleted */
-export const currentCommit = async (store: Store, rev: string): Promise<string> => {
-  if (!COMMIT_ID.test(rev)) return (await resolve(store, rev))["fdl:commit"];
-  const listed = (await readList(store))?.find((v) => v["fdl:commit"] === rev);
-  // Only its manifest tells that a commit that is not published was withdrawn
-  if (listed) checkLive(listed);
-  else await readUnlisted(store, rev);
-  return rev;
-};
-
-/**
- * Opens a version of the dataset: "latest", a version number ("1.4.27"), the highest version
- * compatible with one ("^1", "^1.4"), or a commit ID. Throws ExpiredError when its data was deleted
- */
-export const open = async (store: Store, rev = "latest"): Promise<Version> =>
-  COMMIT_ID.test(rev) ? openCommit(store, rev) : readListed(store, await resolve(store, rev));
-
-/** The full name of a table. Before FDL 2.0, fdl add left out the schema of a table in main */
-const qualified = (table: string) => (table.includes(".") ? table : `main.${table}`);
-
-const tableOf = (version: Version, table: string): Resource | undefined =>
-  version.manifest.resources.find(
-    (r) => r["fdl:files"] !== undefined && qualified(r.name) === qualified(table),
-  );
-
-/** The names (schema.table) of the version's tables */
-export const tableNames = (version: Version): string[] =>
-  version.manifest.resources.flatMap((r) => (r["fdl:files"] ? [qualified(r.name)] : []));
-
-const childrenOf = (field: Field): Column[] => [
-  ...(field["fdl:fields"] ?? []).map((f) => column(f, "")),
-  ...(field["fdl:element"] ? [column(field["fdl:element"], "element")] : []),
-  ...(field["fdl:key"] ? [column(field["fdl:key"], "key")] : []),
-  ...(field["fdl:value"] ? [column(field["fdl:value"], "value")] : []),
-];
-
-const column = (field: Field, name: string): Column => {
-  const children = childrenOf(field);
+  // Only the description can confirm that an unpublished commit exists and is live.
+  const unlisted = entry ? undefined : await describe();
   return {
-    id: field["fdl:id"],
-    name: field.name ?? name,
-    type: field["fdl:type"],
-    ...(children.length > 0 ? { children } : {}),
+    version: entry?.["fdl:version"],
+    commit,
+    catalogUrl: root + "rest/" + commit,
+    describe: unlisted ? async () => unlisted : describe,
   };
-};
-
-/**
- * The data files of a table (schema.table), or undefined when the version has no such table.
- * Each carries its delete file and the table's columns, so openParquet and readRows leave out
- * deleted rows and find renamed columns by field_id
- */
-export const tableFiles = (version: Version, table: string): DataFile[] | undefined => {
-  const found = tableOf(version, table);
-  if (!found) return undefined;
-  const columns = (found.schema?.fields ?? []).map((f) => column(f, ""));
-  const file = (f: { path: string; rows: number; bytes: number }) => ({
-    key: keyOf(f.path, table),
-    rows: f.rows,
-    bytes: f.bytes,
-  });
-  return (found["fdl:files"] ?? []).map((f) => ({
-    ...file(f),
-    ...(f.deletes ? { deletes: file(f.deletes) } : {}),
-    columns,
-  }));
-};
+}

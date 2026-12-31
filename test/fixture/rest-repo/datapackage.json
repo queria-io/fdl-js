@@ -1,0 +1,59 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/catalog.json",
+  "profile": "data-package-catalog",
+  "id": "01a2c94a-fa10-76b4-b856-f7b423a0a1ed",
+  "name": "lake",
+  "resources": [
+    {
+      "name": "1.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2c94b-1549-7234-8594-079f990ffcd5.json",
+      "hash": "sha256:d041b65ddfc99b0819880ffb1763092a3fd3249db0a81d70e3a1c97843d9adf9",
+      "fdl:version": "1.0.0",
+      "fdl:commit": "01a2c94b-1549-7234-8594-079f990ffcd5",
+      "fdl:catalog": "catalog/01a2c94b-1549-7234-8594-079f990ffcd5/",
+      "fdl:published": "2026-12-30T23:31:15Z",
+      "created": "2026-12-30T23:31:10Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "First"
+    },
+    {
+      "name": "2.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2c94b-4cd5-768b-a864-e3c97e161012.json",
+      "hash": "sha256:1898dc8dc0fb6df8252d32cecc376543a4d8ea903312f2d5156b694c9cfc685b",
+      "fdl:version": "2.0.0",
+      "fdl:commit": "01a2c94b-4cd5-768b-a864-e3c97e161012",
+      "fdl:catalog": "catalog/01a2c94b-4cd5-768b-a864-e3c97e161012/",
+      "fdl:published": "2026-12-30T23:31:30Z",
+      "created": "2026-12-30T23:31:25Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "Second"
+    },
+    {
+      "name": "2.0.1",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2c94b-7726-76f8-8920-da05260c7464.json",
+      "hash": "sha256:8544ef889175250b8531c33e9bf4a9c98d0fd7b7d7d2927189742471b0bd0d01",
+      "fdl:version": "2.0.1",
+      "fdl:commit": "01a2c94b-7726-76f8-8920-da05260c7464",
+      "fdl:catalog": "catalog/01a2c94b-7726-76f8-8920-da05260c7464/",
+      "fdl:published": "2026-12-30T23:31:40Z",
+      "created": "2026-12-30T23:31:35Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "Third"
+    }
+  ]
+}

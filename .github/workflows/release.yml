@@ -1,15 +1,9 @@
-name: Release
+name: Stage npm preview
 
-# Every push to main is checked, and released when its commits call for a
-# release (queria-io/workflows/npm-release): semantic-release tags it
-# v<version>, makes a GitHub release, and stages that version on npm. A staged
-# version goes live only after a maintainer approves it on npmjs.com (or with
-# `npm stage approve`) with 2FA. npm authorizes this workflow by trusted
-# publishing (OIDC), so no token is stored here.
-
+# This line breaks the API used by existing 0.x consumers. Increment the
+# prerelease number in package.json for each preview. A maintainer must
+# dispatch the workflow from main and separately approve the stage on npm.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -20,18 +14,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  stage:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # tags and GitHub releases
-      issues: write
-      pull-requests: write
-      id-token: write # npm trusted publishing
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
-      - uses: queria-io/workflows/npm-release@main
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          check: true
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Stage only 0.36.0-next.N with the next tag
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const { version, publishConfig } = require('./package.json')
+          if (!/^0\.36\.0-next\.(0|[1-9]\d*)$/.test(version) || publishConfig.tag !== 'next') {
+            throw new Error('Expected 0.36.0-next.N with the next tag')
+          }
+          NODE
+          npx --yes npm@12.2.2 stage publish --tag next

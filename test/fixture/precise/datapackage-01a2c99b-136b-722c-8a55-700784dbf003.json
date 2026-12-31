@@ -1,0 +1,140 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/manifest.json",
+  "id": "01a2c99b-0ac3-764d-9f2b-71ce3cf4ee91",
+  "name": "lake",
+  "resources": [
+    {
+      "name": "main.precise",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "long",
+            "name": "id",
+            "fdl:id": 1
+          },
+          {
+            "type": "number",
+            "fdl:type": "decimal(18,2)",
+            "name": "amount",
+            "fdl:id": 2
+          },
+          {
+            "type": "number",
+            "fdl:type": "decimal(38,10)",
+            "name": "wide",
+            "fdl:id": 3
+          },
+          {
+            "type": "datetime",
+            "fdl:type": "timestamp",
+            "name": "stamp",
+            "fdl:id": 4
+          },
+          {
+            "type": "datetime",
+            "fdl:type": "timestamptz",
+            "name": "instant",
+            "fdl:id": 5
+          }
+        ]
+      },
+      "fdl:lastColumnId": 5,
+      "fdl:files": [
+        {
+          "path": "tables/main/precise/ducklake-01a2c99b-0b27-79d3-8686-ac35143fb10e.parquet",
+          "bytes": 26868,
+          "rows": 1500,
+          "lower": {
+            "1": "0",
+            "2": "-1234567890123456.98",
+            "4": "1969-12-31T23:59:59.998500",
+            "5": "2024-02-29T10:01:02.123457Z",
+            "3": "-1234567890123456789012345678.0000000998"
+          },
+          "upper": {
+            "1": "1499",
+            "2": "1234567890123456.99",
+            "4": "1969-12-31T23:59:59.999998",
+            "5": "2024-02-29T10:01:02.124955Z",
+            "3": "1234567890123456789012345678.0000000999"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 79,
+            "3": 66,
+            "4": 52,
+            "5": 49
+          },
+          "deletes": {
+            "path": "tables/main/precise/ducklake-01a2c99b-0b3e-7793-bc41-6deb34fe2a49-delete.parquet",
+            "bytes": 722,
+            "rows": 1,
+            "hash": "sha256:c18530aa578b8f28cc7914bc4bb95350136d20d76066f356f60de60c2ca227ac"
+          },
+          "hash": "sha256:4f7a9e91563999bb6a3f3e34d74ce7d30ba8b3d53d6d3e96f0768dcfeb01a725"
+        },
+        {
+          "path": "tables/main/precise/ducklake-01a2c99b-0b36-7f9f-80f4-288a967ec9a6.parquet",
+          "bytes": 25822,
+          "rows": 1501,
+          "lower": {
+            "1": "1500",
+            "2": "-1234567890123456.98",
+            "4": "1969-12-31T23:59:59.999999",
+            "5": "2024-02-29T10:01:02.124956Z",
+            "3": "-1234567890123456789012345678.0000000998"
+          },
+          "upper": {
+            "1": "3000",
+            "2": "1234567890123456.99",
+            "4": "1970-01-01T00:00:00.001499",
+            "5": "2024-02-29T10:01:02.126456Z",
+            "3": "1234567890123456789012345678.0000000999"
+          },
+          "nulls": {
+            "1": 0,
+            "2": 79,
+            "3": 65,
+            "4": 52,
+            "5": 48
+          },
+          "deletes": {
+            "path": "tables/main/precise/ducklake-01a2c99b-0b3e-74fa-b707-bbb908f53087-delete.parquet",
+            "bytes": 738,
+            "rows": 2,
+            "hash": "sha256:ac036739a80bf0574d601c287b3862cc190de9a3c289ee5bd9fd1fe6c29e813a"
+          },
+          "hash": "sha256:5f3a4d4d2085e35690e7fbed6fc281748ef2892c2016a7a92f565bf751e92abb"
+        }
+      ],
+      "mediatype": "application/vnd.apache.parquet"
+    },
+    {
+      "name": "README.md",
+      "path": "assets/bf35993947cbd787603e8e34c0950c7817f46eb37e703b6630e821ac1b60f8fa",
+      "bytes": 7,
+      "hash": "sha256:bf35993947cbd787603e8e34c0950c7817f46eb37e703b6630e821ac1b60f8fa",
+      "mediatype": "text/markdown",
+      "fdl:about": [
+        ""
+      ],
+      "fdl:role": "guide"
+    }
+  ],
+  "fdl:ducklakeCatalog": {
+    "bytes": 307200,
+    "hash": "sha256:ad737796019ed9cab9be394a07e9247f9ace129b028824965916429f289e5569",
+    "dataPath": "https://example.org/lake/tables/",
+    "path": "commits/01a2c99b-136b-722c-8a55-700784dbf003.db"
+  },
+  "fdl:author": {
+    "name": "test"
+  },
+  "fdl:message": "first",
+  "fdl:gitHead": "bdd49fb5c37bfc1bb198b4cada79e87152463be0",
+  "fdl:commit": "01a2c99b-136b-722c-8a55-700784dbf003",
+  "created": "2026-12-31T00:58:33Z"
+}

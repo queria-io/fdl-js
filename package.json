@@ -1,13 +1,12 @@
 {
   "name": "@queria-io/fdl",
-  "version": "0.0.0-semantic-release",
-  "description": "Read datasets published with FDL, without a query engine: find a version, list its files and read Parquet by range",
+  "version": "0.36.0-next.0",
+  "description": "Resolve versioned FDL packages and optionally query their Iceberg REST catalogs with SQL",
   "keywords": [
-    "cloudflare-workers",
+    "data-package",
     "fdl",
-    "hyparquet",
     "iceberg",
-    "parquet"
+    "sql"
   ],
   "homepage": "https://github.com/queria-io/fdl-js#readme",
   "license": "MIT",
@@ -26,17 +25,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./duckdb": {
-      "types": "./dist/duckdb.d.ts",
-      "default": "./dist/duckdb.js"
-    },
-    "./node": {
-      "types": "./dist/node.d.ts",
-      "default": "./dist/node.js"
+    "./sql": {
+      "types": "./dist/sql.d.ts",
+      "default": "./dist/sql.js"
     }
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "next"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -46,57 +42,38 @@
     "check": "oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt ."
   },
-  "dependencies": {
-    "fzstd": "^0.1.1",
-    "hyparquet": "~1.32.0"
-  },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
     "@types/node": "^22.0.0",
+    "hyparquet": "1.35.4",
+    "hyparquet-compressors": "1.1.6",
+    "icebird": "0.10.10",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",
+    "squirreling": "0.17.17",
     "typescript": "^5.7.4",
     "vite": "^8.4.6",
     "vitest": "^4.1.0"
   },
-  "release": {
-    "branches": [
-      "main"
-    ],
-    "plugins": [
-      [
-        "@semantic-release/commit-analyzer",
-        {
-          "preset": "conventionalcommits",
-          "releaseRules": [
-            {
-              "breaking": true,
-              "release": "minor"
-            }
-          ]
-        }
-      ],
-      [
-        "@semantic-release/release-notes-generator",
-        {
-          "preset": "conventionalcommits"
-        }
-      ],
-      [
-        "@semantic-release/npm",
-        {
-          "npmPublish": false
-        }
-      ],
-      [
-        "@semantic-release/github",
-        {
-          "successComment": false,
-          "failComment": false,
-          "releasedLabels": false
-        }
-      ]
-    ]
+  "peerDependencies": {
+    "hyparquet": "1.35.4",
+    "hyparquet-compressors": "1.1.6",
+    "icebird": "0.10.10",
+    "squirreling": "0.17.17"
+  },
+  "peerDependenciesMeta": {
+    "icebird": {
+      "optional": true
+    },
+    "squirreling": {
+      "optional": true
+    },
+    "hyparquet": {
+      "optional": true
+    },
+    "hyparquet-compressors": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=20"

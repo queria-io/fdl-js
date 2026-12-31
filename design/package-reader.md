@@ -51,4 +51,4 @@ The optional store wrapper `metadataCache()` retains up to 16 completed entries 
 
 ## File consumers
 
-The separate [file reader](../packages/files/README.md) serves callers that need physical files or a local mirror. It shares version selection with the SDK. It reads the path in a legacy release and verifies the descriptor against the listed hash when present. It uses the pinned snapshot and Puffin deletion vectors for new tables. These compatibility rules do not change the SQL package's public exports or describe() behavior.
+The optional [file reader](files.md) in the SDK serves callers that need physical files or a local mirror. It shares version selection with the SDK. It reads the path in a legacy release and verifies the descriptor against the listed hash when present. It uses the pinned snapshot and Puffin deletion vectors for new tables. These compatibility rules do not change the SQL package's public exports or describe() behavior.

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { fdlSource } from "@queria-io/fdl-files/sdb";
+import { fdlSource } from "../../examples/sdb.mjs";
 
 test("SDB attaches the selected REST catalog once and describes only requested tables", async (t) => {
-  const fixture = new URL("../../../test/v2/fixture/", import.meta.url);
+  const fixture = new URL("../v2/fixture/", import.meta.url);
   const root = "https://example.org/sample/";
   const reads = [];
   t.mock.method(globalThis, "fetch", async (url) => {

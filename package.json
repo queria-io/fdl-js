@@ -23,6 +23,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./files": {
+      "types": "./dist/files/index.d.ts",
+      "default": "./dist/files/index.js"
+    },
+    "./mirror": {
+      "types": "./dist/files/node.d.ts",
+      "default": "./dist/files/node.js"
     }
   },
   "publishConfig": {
@@ -39,9 +47,11 @@
     "test:sql": "vitest run test/multi.test.ts test/sql.test.ts test/result.test.ts test/transport.test.ts experiments/sql/test",
     "test:sdk": "vitest run --dir test",
     "test:worker": "wrangler dev --config test/v2/wrangler.jsonc",
-    "test:v2": "pnpm build && node test/v2/embed.mjs && node test/v2/run.mjs"
+    "test:v2": "pnpm build && node test/v2/embed.mjs && node test/v2/run.mjs",
+    "test:files": "pnpm build && node --test test/files/*.mjs"
   },
   "dependencies": {
+    "fzstd": "0.1.1",
     "hyparquet": "1.35.4",
     "hyparquet-compressors": "1.1.6",
     "icebird": "0.10.10",

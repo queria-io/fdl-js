@@ -66,7 +66,7 @@ export async function catalogAt(
   };
 }
 
-function isTable(m: unknown): m is Metadata {
+export function isTable(m: unknown): m is Metadata {
   return (
     record(m) &&
     (m["format-version"] === 2 || m["format-version"] === 3) &&

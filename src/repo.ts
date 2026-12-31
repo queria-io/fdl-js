@@ -267,7 +267,7 @@ function dependencies(manifest: Manifest) {
   return entries;
 }
 
-function manifestPath(commit: string) {
+export function manifestPath(commit: string) {
   return "datapackage-" + commit + ".json";
 }
 
@@ -282,6 +282,10 @@ async function versionList(
   if (!response.ok) throw new FdlError("HTTP " + response.status + " reading datapackage.json");
   const body: unknown = await response.json();
   signal?.throwIfAborted();
+  return parseVersionList(body);
+}
+
+export function parseVersionList(body: unknown) {
   if (!isRecord(body) || !Array.isArray(body.resources) || !body.resources.every(isListed))
     throw new FdlError("invalid version list");
   const id = body.id;
@@ -304,12 +308,23 @@ export async function versions(url: string, options: RequestOptions = {}): Promi
   }));
 }
 
-async function verify(bytes: ArrayBuffer, expected: string) {
+export async function verify(bytes: ArrayBuffer, expected: string) {
   if (!globalThis.crypto?.subtle)
     throw new FdlError("Web Crypto is required to verify a published manifest");
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const hex = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
   if ("sha256:" + hex !== expected) throw new FdlError("manifest SHA-256 mismatch");
+}
+
+export function releaseFor(list: Listed[], version: string) {
+  const entry = COMMIT.test(version)
+    ? list.find((v) => v["fdl:commit"] === version)
+    : select(list, version);
+  if (entry?.["fdl:withdrawn"] !== undefined)
+    throw new ExpiredError("version withdrawn: " + entry["fdl:withdrawn"]);
+  if (entry?.["fdl:expired"] !== undefined)
+    throw new ExpiredError("version expired at " + entry["fdl:expired"]);
+  return entry;
 }
 
 /** Resolve a version once. A published version needs just the version list. */
@@ -318,11 +333,7 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
   const root = datasetRoot(url);
   const byCommit = COMMIT.test(version);
   const { list, id } = await versionList(root, options, byCommit);
-  const entry = byCommit ? list.find((v) => v["fdl:commit"] === version) : select(list, version);
-  if (entry?.["fdl:withdrawn"] !== undefined)
-    throw new ExpiredError("version withdrawn: " + entry["fdl:withdrawn"]);
-  if (entry?.["fdl:expired"] !== undefined)
-    throw new ExpiredError("version expired at " + entry["fdl:expired"]);
+  const entry = releaseFor(list, version);
   const commit = entry?.["fdl:commit"] ?? version;
   const key = manifestPath(commit);
   async function loadManifest(signal?: AbortSignal): Promise<Manifest> {

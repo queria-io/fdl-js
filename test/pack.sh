@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 if [[ $# -eq 1 ]]; then
   cp "$1" "$tmp/package.tgz"
 else
+  export EXPECT_FILES=1
   pnpm pack --pack-destination "$tmp"
 fi
 # A historical resolver-only tarball can still be selected by the release workflow.
@@ -24,7 +25,17 @@ import * as sdk from '@queria-io/fdl'
 
 const dir = 'node_modules/@queria-io/fdl'
 const pkg = JSON.parse(readFileSync(dir + '/package.json', 'utf8'))
-assert.deepEqual(Object.keys(pkg.exports), ['.'])
+if (process.env.EXPECT_FILES === '1' || existsSync(dir + '/dist/files/index.js')) {
+  assert.deepEqual(Object.keys(pkg.exports), ['.', './files', './mirror'])
+  const files = await import('@queria-io/fdl/files')
+  const mirror = await import('@queria-io/fdl/mirror')
+  assert.equal(typeof files.open, 'function')
+  assert.equal(typeof mirror.mirror, 'function')
+  assert.equal(files.mirror, undefined)
+  assert.equal(files.ExpiredError, sdk.ExpiredError)
+} else {
+  assert.deepEqual(Object.keys(pkg.exports), ['.'])
+}
 if (existsSync('run.mjs')) {
   assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError','FdlError','connect','connectCatalog','icebergResolver','metadataCache','resolve','versions'])
   await import('./run.mjs')

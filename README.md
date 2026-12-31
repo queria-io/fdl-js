@@ -2,6 +2,8 @@
 
 Run read-only SQL over a version of an [FDL](https://github.com/queria-io/fdl) package. Icebird reads Iceberg tables and Squirreling executes SQL in JavaScript. The SDK does not require a database server or DuckDB-Wasm.
 
+For physical file inventories, range reads and offline mirrors, see [optional SDK entry points](design/files.md).
+
 ## Query a snapshot
 
 Replace the illustrative URL with an FDL v2 package root. The [runnable example](test/v2/README.md) supplies the same tables locally.

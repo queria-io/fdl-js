@@ -12,11 +12,12 @@ import {
   readTable,
   rowCount,
   tableFiles,
+  tableObjects,
   tableNames,
-} from "../dist/index.js";
-import { fileStore, mirror } from "../dist/node.js";
+} from "@queria-io/fdl/files";
+import { fileStore, mirror } from "@queria-io/fdl/mirror";
 
-const root = fileURLToPath(new URL("../../../test/v2/fixture/", import.meta.url));
+const root = fileURLToPath(new URL("../v2/fixture/", import.meta.url));
 const store = fileStore(root);
 const { resources } = JSON.parse(await store.text("datapackage.json"));
 const latest = resources.at(-1);
@@ -58,7 +59,7 @@ test("legacy descriptor can be pinned without a release list; withdrawal wins", 
 test("missing, corrupt and cross-commit metadata never mean an empty table", async () => {
   await assert.rejects(
     open({ ...store, text: async (k) => (k === latest.path ? "{}" : store.text(k)) }),
-    /checksum/,
+    /SHA-256 mismatch/,
   );
   await assert.rejects(
     open({ ...store, text: async (k) => (k.endsWith("/blank") ? null : store.text(k)) }),
@@ -164,4 +165,71 @@ test("legacy position deletes reject invalid rows instead of dropping or restori
   }
   await assert.rejects(read(positions(0, 1), 1), /delete count/i);
   await assert.rejects(read(positions(0, 2), 2, 3), /row count/i);
+});
+
+test("object listing stays metadata-only and cannot turn into an unfiltered scan", async () => {
+  const v = await open(store, "latest", []);
+  const metadata = {
+    ...store,
+    range: async (key, offset, length) => {
+      assert.match(key, /\.avro$/);
+      return store.range(key, offset, length);
+    },
+  };
+  const entries = await tableObjects(metadata, v, "sales");
+  assert.equal(entries.length, 2);
+  assert.match(entries[0].key, /\.parquet$/);
+  assert.match(entries[1].key, /\.puffin$/);
+  for (const { key, bytes } of entries) assert.equal(bytes, await store.size(key));
+  assert.deepEqual(await tableObjects(metadata, v, "blank"), []);
+  assert.equal(await tableObjects(metadata, v, "missing"), undefined);
+  assert.throws(() => tableFiles(v, "sales"), /not loaded/);
+  const wrong = {
+    ...metadata,
+    text: async (key) => {
+      const response = JSON.parse(await store.text(key));
+      response["metadata-location"] = response["metadata-location"].replace(
+        commit,
+        resources[0]["fdl:commit"],
+      );
+      return JSON.stringify(response);
+    },
+  };
+  await assert.rejects(tableObjects(wrong, v, "sales"), /Invalid Iceberg/);
+});
+
+test("a listed legacy descriptor uses the pinned path, hash and delete object", async () => {
+  const path = "commits/" + commit + ".json";
+  const body = JSON.stringify({
+    ...manifest,
+    resources: [
+      {
+        name: "sales",
+        "fdl:files": [
+          {
+            path: "tables/a.parquet",
+            bytes: 100,
+            rows: 3,
+            deletes: { path: "tables/d.parquet", bytes: 40, rows: 1 },
+          },
+        ],
+      },
+    ],
+  });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  const hash = "sha256:" + Buffer.from(digest).toString("hex");
+  const listing = JSON.stringify({ resources: [{ ...latest, path, hash }] });
+  const local = {
+    text: async (k) => (k === "datapackage.json" ? listing : k === path ? body : null),
+  };
+  const v = await open(local);
+  assert.deepEqual(await tableObjects(local, v, "sales"), [
+    { key: "tables/a.parquet", bytes: 100 },
+    { key: "tables/d.parquet", bytes: 40 },
+  ]);
+  assert.equal(rowCount(v, "sales"), 2);
+  await assert.rejects(
+    open({ text: async (k) => (k === path ? body + " " : local.text(k)) }),
+    /SHA-256 mismatch/,
+  );
 });

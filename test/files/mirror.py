@@ -1,4 +1,4 @@
-"""Run after pnpm --dir packages/files prepare, with Python DuckDB installed."""
+"""Run after pnpm build, with Python DuckDB installed."""
 
 import json
 import subprocess
@@ -15,8 +15,8 @@ def relation(folder, files):
             "--input-type=module",
             "-e",
             """
-import { open, tableFiles } from "./dist/index.js";
-import { fileStore, parquetRelation } from "./dist/node.js";
+import { open, tableFiles } from "@queria-io/fdl/files";
+import { fileStore, parquetRelation } from "@queria-io/fdl/mirror";
 const [root, files] = process.argv.slice(1);
 const legacy = JSON.parse(files);
 const version = legacy
@@ -28,7 +28,7 @@ console.log(parquetRelation(root, source));
             str(folder),
             json.dumps(files),
         ],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         text=True,
     )
 
@@ -42,7 +42,7 @@ def reject(sql):
 
 
 db = duckdb.connect()
-fixture = Path(__file__).resolve().parents[3] / "test/v2/fixture"
+fixture = Path(__file__).resolve().parents[1] / "v2/fixture"
 sales = relation(fixture, None)
 assert db.execute(f"SELECT id FROM {sales} ORDER BY id").fetchall() == [
     (3,),

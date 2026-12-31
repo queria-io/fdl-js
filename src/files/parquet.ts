@@ -5,10 +5,13 @@ import {
   type AsyncBuffer,
   type Compressors,
   type FileMetaData,
+  type SchemaTree,
   parquetMetadata,
+  parquetMetadataAsync,
+  parquetSchema,
+  parquetScan,
   parquetReadObjects,
 } from "hyparquet";
-import { hashParquetValue, readBloomFilter, sbbfContains } from "hyparquet/src/bloom.js";
 import { exactDecimals } from "./decimal.js";
 import { type Column, type DataFile, FdlError } from "./repo.js";
 import type { Store } from "./store.js";
@@ -136,56 +139,23 @@ export type ParquetFile = {
 
 export type OpenOptions = { cache?: FooterCache; onRead?: OnRead };
 
-/** An element of the file's schema with its children */
-type Node = { name: string; id?: number; children: Node[] };
-
-/** The file's schema as a tree. schema[0] is the root */
-const schemaTree = (metadata: FileMetaData): Node => {
-  const build = (i: number): [Node, number] => {
-    const s = metadata.schema[i]!;
-    const node: Node = {
-      name: s.name,
-      ...(s.field_id !== undefined ? { id: s.field_id } : {}),
-      children: [],
-    };
-    let next = i + 1;
-    for (let n = 0; n < (s.num_children ?? 0); n++) {
-      const [child, after] = build(next);
-      node.children.push(child);
-      next = after;
-    }
-    return [node, next];
-  };
-  return build(0)[0];
-};
-
-/** A direct child for a column: by field_id, or by name when the file has no field_ids */
-const childFor = (node: Node, column: Column): Node | undefined =>
-  node.children.find((n) => n.id === column.id) ??
-  node.children.find((n) => n.id === undefined && n.name === column.name);
-
-/**
- * The node of a list's element or a map's value: below the repeated group that Parquet puts
- * between them and the column
- */
-const nestedFor = (node: Node, column: Column): Node | undefined =>
-  node.children.flatMap((g) => g.children).find((n) => n.id === column.id) ??
-  node.children
-    .flatMap((g) => g.children)
-    .find((n) => n.id === undefined && n.name === column.name);
+/** Prefer Iceberg field ids. Match by name only when the file omitted the id. */
+const childFor = (fields: SchemaTree[], column: Column) =>
+  fields.find(({ element }) => element.field_id === column.id) ??
+  fields.find(({ element }) => element.field_id === undefined && element.name === column.name);
 
 /**
  * Converts a file's value of a column to the column as it is now. Struct fields are found by
  * field_id, so renamed fields take their new names and fields added later are null
  */
-const converter = (column: Column, node: Node): ((value: unknown) => unknown) => {
+const converter = (column: Column, node: SchemaTree): ((value: unknown) => unknown) => {
   const children = column.children ?? [];
   if (column.type === "struct") {
     const fields = children.map((c) => {
-      const n = childFor(node, c);
+      const n = childFor(node.children, c);
       return {
         name: c.name,
-        physical: n?.name,
+        physical: n?.element.name,
         convert: n && converter(c, n),
       };
     });
@@ -201,17 +171,18 @@ const converter = (column: Column, node: Node): ((value: unknown) => unknown) =>
             ]),
           );
   }
-  if (column.type === "list") {
-    const element = children[0] && nestedFor(node, children[0]);
-    const convert = element && converter(children[0]!, element);
-    return (value) => (convert && Array.isArray(value) ? value.map(convert) : value);
-  }
-  if (column.type === "map") {
-    const valueColumn = children[1];
-    const valueNode = valueColumn && nestedFor(node, valueColumn);
-    const convert = valueNode && converter(valueColumn!, valueNode);
+  // Parquet lists and maps wrap their elements in a repeated group.
+  if (column.type === "list" || column.type === "map") {
+    const valueColumn = children[column.type === "list" ? 0 : 1];
+    if (!valueColumn) return (value) => value;
+    const nested = node.children.flatMap((group) => group.children);
+    const valueNode = childFor(nested, valueColumn);
+    if (!valueNode) return (value) => value;
+    const convert = converter(valueColumn, valueNode);
+    if (column.type === "list")
+      return (value) => (Array.isArray(value) ? value.map(convert) : value);
     return (value) =>
-      convert && value !== null && typeof value === "object" && !Array.isArray(value)
+      value !== null && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, convert(v)]))
         : value;
   }
@@ -222,12 +193,12 @@ const converter = (column: Column, node: Node): ((value: unknown) => unknown) =>
 
 /** Finds each column of the table in the file by field_id (by name when the file has none) */
 const fileColumns = (metadata: FileMetaData, columns: Column[]): FileColumn[] => {
-  const root = schemaTree(metadata);
+  const root = parquetSchema(metadata);
   return columns.map((c) => {
-    const node = childFor(root, c);
+    const node = childFor(root.children, c);
     return {
       name: c.name,
-      physical: node?.name,
+      physical: node?.element.name,
       convert: node ? converter(c, node) : (v) => v,
     };
   });
@@ -270,18 +241,20 @@ export const openParquet = async (
 ): Promise<ParquetFile> => {
   const { cache, onRead } = options;
   const file = asyncBuffer(store, key, bytes, onRead);
-  const cacheKey = `${store.id ?? ""}\n${bytes}\n${key}`;
-  const footer = async () => {
+  const loadMetadata = async () => {
+    if (!cache) return parquetMetadataAsync(file, { initialFetchSize: TAIL_BYTES });
+    const cacheKey = `${store.id ?? ""}\n${bytes}\n${key}`;
+
     // The cache only saves reads: when it fails, or holds what cannot be this file's footer, the
     // footer is read from the file
-    const hit = await cache?.get(cacheKey).catch(() => undefined);
-    if (hit && isFooter(hit, bytes)) return hit;
+    const hit = await cache.get(cacheKey).catch(() => undefined);
+    if (hit && isFooter(hit, bytes)) return parquetMetadata(hit);
     const read = await readFooter(file);
-    await cache?.put(cacheKey, read).catch(() => {});
-    return read;
+    await cache.put(cacheKey, read).catch(() => {});
+    return parquetMetadata(read);
   };
   const [metadata, deleted] = await Promise.all([
-    footer().then(parquetMetadata),
+    loadMetadata(),
     vector ?? (deletes ? deletedPositions(store, deletes, options) : undefined),
   ]);
   if (deleted) {
@@ -317,27 +290,15 @@ export type Condition =
 
 /** A top-level leaf column: its index in a row group's columns and its schema element */
 const leafColumn = (metadata: FileMetaData, column: string) => {
-  let leaf = 0;
-  let i = 1;
-  while (i < metadata.schema.length) {
-    const s = metadata.schema[i]!;
-    if (!s.num_children) {
-      if (s.name === column) return { index: leaf, element: s };
-      leaf++;
-      i++;
-      continue;
-    }
-    if (s.name === column) throw new Error(`${column} is not a leaf column`);
-    // Skip the group's subtree, counting its leaves
-    let pending = s.num_children;
-    i++;
-    while (pending > 0) {
-      const child = metadata.schema[i++]!.num_children ?? 0;
-      if (child === 0) leaf++;
-      pending += child - 1;
-    }
-  }
-  throw new Error(`no column ${column}`);
+  const field = parquetSchema(metadata).children.find(({ element }) => element.name === column);
+  if (!field) throw new Error(`no column ${column}`);
+  if (field.children.length) throw new Error(`${column} is not a leaf column`);
+  const index =
+    metadata.row_groups[0]?.columns.findIndex(
+      ({ meta_data }) =>
+        meta_data?.path_in_schema.length === 1 && meta_data.path_in_schema[0] === column,
+    ) ?? -1;
+  return { index, element: field.element };
 };
 
 // A UTF-16 code unit, shifted so that units compare in code point order: surrogates (U+10000
@@ -429,28 +390,27 @@ const groupsFor = (metadata: FileMetaData, column: string, condition: Condition)
   const { index, element } = leafColumn(metadata, column);
   // The deprecated min and max of byte arrays compare signed bytes, not code points
   const legacy = element.type !== "BYTE_ARRAY" && element.type !== "FIXED_LEN_BYTE_ARRAY";
-  const starts = metadata.row_groups.reduce<number[]>(
-    (s, g) => [...s, s.at(-1)! + Number(g.num_rows)],
-    [0],
-  );
+  let end = 0;
   return metadata.row_groups.flatMap((group, i) => {
+    const rowStart = end;
+    end += Number(group.num_rows);
     const stats = group.columns[index]?.meta_data?.statistics;
     const min = stats?.min_value ?? (legacy ? stats?.min : undefined);
     const max = stats?.max_value ?? (legacy ? stats?.max : undefined);
-    return mayHold(condition, min, max)
-      ? [{ index: i, rowStart: starts[i]!, rowEnd: starts[i + 1]! }]
-      : [];
+    return mayHold(condition, min, max) ? [{ index: i, rowStart, rowEnd: end }] : [];
   });
 };
 
-/** Row ranges with adjacent ones merged into one */
-const merged = (ranges: RowRange[]): RowRange[] =>
-  ranges.reduce<RowRange[]>((out, { rowStart, rowEnd }) => {
+/** Join consecutive row groups or nearby Bloom reads without copying the accumulated list. */
+const merged = (ranges: RowRange[], gap = 0): RowRange[] => {
+  const out: RowRange[] = [];
+  for (const { rowStart, rowEnd } of ranges) {
     const last = out.at(-1);
-    return last?.rowEnd === rowStart
-      ? [...out.slice(0, -1), { rowStart: last.rowStart, rowEnd }]
-      : [...out, { rowStart, rowEnd }];
-  }, []);
+    if (last && rowStart - last.rowEnd <= gap) last.rowEnd = Math.max(rowEnd, last.rowEnd);
+    else out.push({ rowStart, rowEnd });
+  }
+  return out;
+};
 
 /**
  * The rows of the row groups whose min/max for column can match the condition. Row groups
@@ -469,67 +429,57 @@ const equalTo = (condition: Condition): readonly Value[] | undefined =>
 /** Bloom filters closer together than this are read in one request */
 const GAP = 64 * 1024;
 
-type Span = { start: number; end: number };
-
-/** Byte spans sorted and joined where the gap between them is at most GAP */
-const coalesced = (spans: Span[]): Span[] =>
-  [...spans]
-    .sort((a, b) => a.start - b.start)
-    .reduce<Span[]>((out, s) => {
-      const last = out.at(-1);
-      return last && s.start - last.end <= GAP
-        ? [...out.slice(0, -1), { start: last.start, end: Math.max(last.end, s.end) }]
-        : [...out, s];
-    }, []);
-
-/**
- * Leaves out the row groups whose bloom filter for column holds none of the values. A bloom
- * filter can only tell that a value is absent, so groups without one, and values it cannot hash
- * for the column's type, keep every group. DuckDB writes bloom filters for dictionary-encoded
- * columns, next to each other before the footer, so they are usually one read
- */
-const bloomFiltered = async (
+/** Let Hyparquet plan equality scans. Fetch the adjacent DuckDB Bloom filters together
+ * instead of issuing a separate request per group. Keep data reads outside this plan. */
+async function bloomFiltered(
   { file, metadata }: ParquetFile,
   column: string,
   values: readonly Value[],
   groups: Group[],
-): Promise<Group[]> => {
-  const { index, element } = leafColumn(metadata, column);
-  // -0 equals 0 but hashes differently, so look for both
-  const hashes = values
-    .flatMap((v) => (v === 0 ? [0, -0] : [v]))
-    .map((v) => hashParquetValue(v, element));
-  if (hashes.some((h) => h === undefined)) return groups;
-  const spans = groups.flatMap((g) => {
-    const meta = metadata.row_groups[g.index]!.columns[index]?.meta_data;
-    const offset = meta?.bloom_filter_offset;
-    const length = meta?.bloom_filter_length;
-    return offset !== undefined && length
-      ? [{ group: g.index, start: Number(offset), end: Number(offset) + length }]
-      : [];
+) {
+  if (column.includes(".")) return groups;
+  const { index } = leafColumn(metadata, column);
+  const spans = groups.flatMap(({ index: i }) => {
+    const meta = metadata.row_groups[i]!.columns[index]?.meta_data;
+    if (!meta?.bloom_filter_offset || !meta.bloom_filter_length) return [];
+    const rowStart = Number(meta.bloom_filter_offset);
+    return [{ rowStart, rowEnd: rowStart + meta.bloom_filter_length }];
   });
-  if (spans.length === 0) return groups;
-  const reads = await Promise.all(
-    coalesced(spans).map(async (r) => ({
-      ...r,
-      view: new DataView(await file.slice(r.start, r.end)),
+  if (!spans.length) return groups;
+  const buffers = await Promise.all(
+    merged(
+      spans.sort((a, b) => a.rowStart - b.rowStart),
+      GAP,
+    ).map(async ({ rowStart, rowEnd }) => ({
+      rowStart,
+      rowEnd,
+      bytes: await file.slice(rowStart, rowEnd),
     })),
   );
-  const absent = new Set(
-    spans.flatMap(({ group, start, end }) => {
-      const read = reads.find((r) => r.start <= start && end <= r.end)!;
-      // A bloom filter only saves reads: one that cannot be parsed keeps its group
-      let bloom: ReturnType<typeof readBloomFilter>;
-      try {
-        bloom = readBloomFilter({ view: read.view, offset: start - read.start });
-      } catch {
-        return [];
-      }
-      return bloom && hashes.every((h) => !sbbfContains(bloom.blocks, h!)) ? [group] : [];
-    }),
-  );
-  return groups.filter((g) => !absent.has(g.index));
-};
+  try {
+    const { ranges } = await parquetScan({
+      file: {
+        byteLength: file.byteLength,
+        async slice(start, end = file.byteLength) {
+          const span = buffers.find((b) => b.rowStart <= start && b.rowEnd >= end);
+          if (!span) throw new Error("Unplanned Bloom read");
+          return span.bytes.slice(start - span.rowStart, end - span.rowStart);
+        },
+      },
+      metadata,
+      columns: [column],
+      pruningFilter: { [column]: { $in: [...values] } },
+      useBloomFilters: true,
+      useOffsetIndex: false,
+      usePageIndex: false,
+    });
+    const starts = new Set(ranges.map((r) => r.rowStart));
+    return groups.filter((g) => starts.has(g.rowStart));
+  } catch {
+    // Bad optional indexes must never exclude matching rows. Store errors propagate above.
+    return groups;
+  }
+}
 
 /**
  * Reads the rows given (all of them by default), the columns given (all by default), leaving out

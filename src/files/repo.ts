@@ -2,10 +2,16 @@ import { inventory, type InventoryLimits } from "./inventory.js";
 
 import { NotFoundError, type Store } from "./store.js";
 
-export class FdlError extends Error {}
-
-/** The version's data was deleted: the version is expired or withdrawn */
-export class ExpiredError extends FdlError {}
+import {
+  COMMIT,
+  FdlError,
+  ExpiredError,
+  manifestPath,
+  parseVersionList,
+  releaseFor,
+  verify,
+} from "../repo.js";
+export { FdlError, ExpiredError };
 
 /** The version list, the only file of a dataset that readers find versions in */
 const LIST = "datapackage.json";
@@ -111,46 +117,25 @@ export const keyOf = (path: string, what: string): string => {
 // listed commit must still go through the SDK's expiry and withdrawal checks.
 async function select(store: Store, version: string) {
   const text = await store.text(LIST);
-  const listing: { resources: { "fdl:commit": string; path?: string }[] } =
-    text === null ? { resources: [] } : JSON.parse(text);
-  if (!Array.isArray(listing.resources)) throw new FdlError("Invalid version list");
-  if (
-    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(version) &&
-    !listing.resources.some((r) => r["fdl:commit"] === version)
-  ) {
-    return {
-      dataset: { commit: version, hash: undefined, id: undefined, version: undefined },
-      path: `datapackage-${version}.json`,
-      fallback: `commits/${version}.json`,
-    };
-  }
-  if (!text) throw new NotFoundError(LIST);
-  const { resolve, ExpiredError: Withdrawn } = await import("@queria-io/fdl");
-  // Only expose the already fetched list. The SDK never connects to this URL.
-  const root = "https://store.invalid/";
-  try {
-    const dataset = await resolve(root, {
-      version,
-      fetch: async (url) => {
-        if (url !== root + LIST) throw new FdlError("Expected a published version");
-        return new Response(text);
-      },
-    });
-    const { commit } = dataset;
-    const path =
-      listing.resources.find((r) => r["fdl:commit"] === commit)?.path ??
-      `datapackage-${commit}.json`;
-    if (path !== `datapackage-${commit}.json` && path !== `commits/${commit}.json`)
-      throw new FdlError("Invalid manifest path");
-    return { dataset, path, fallback: undefined };
-  } catch (e) {
-    if (e instanceof Withdrawn) throw new ExpiredError(e.message);
-    throw e;
-  }
+  if (text === null && !COMMIT.test(version)) throw new NotFoundError(LIST);
+  const { list, id } = parseVersionList(text === null ? { resources: [] } : JSON.parse(text));
+  const entry = releaseFor(list, version);
+  const commit = entry?.["fdl:commit"] ?? version;
+  const current = manifestPath(commit);
+  const legacy = `commits/${commit}.json`;
+  const path = entry?.path ?? current;
+  if (path !== current && path !== legacy) throw new FdlError("Invalid manifest path");
+  return {
+    commit,
+    path,
+    fallback: entry ? undefined : legacy,
+    id: entry ? id : undefined,
+    hash: entry?.hash,
+    number: entry?.["fdl:version"],
+  };
 }
 
-export const currentCommit = async (store: Store, rev: string) =>
-  (await select(store, rev)).dataset.commit;
+export const currentCommit = async (store: Store, rev: string) => (await select(store, rev)).commit;
 
 /** Open a published version. When provided, load file lists only for the requested tables. */
 export async function open(
@@ -158,22 +143,18 @@ export async function open(
   rev = "latest",
   tables?: readonly string[],
 ): Promise<Version> {
-  const { dataset, path, fallback } = await select(store, rev);
+  const { commit, path, fallback, id, hash, number } = await select(store, rev);
   const text = (await store.text(path)) ?? (fallback ? await store.text(fallback) : null);
   if (!text) throw new NotFoundError(path);
-  if (dataset.hash) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-    if (dataset.hash !== "sha256:" + hex) throw new FdlError("Manifest checksum mismatch");
-  }
+  if (hash) await verify(new TextEncoder().encode(text).buffer, hash);
   const manifest: Manifest = JSON.parse(text);
   if (manifest["fdl:withdrawn"] !== undefined || manifest["fdl:expired"] !== undefined)
     throw new ExpiredError("Version is unavailable");
   if (
     !SCHEMA.test(manifest.$schema) ||
-    manifest["fdl:commit"] !== dataset.commit ||
+    manifest["fdl:commit"] !== commit ||
     !Array.isArray(manifest.resources) ||
-    (dataset.id && (manifest.id ?? manifest["fdl:id"]) !== dataset.id)
+    (id && (manifest.id ?? manifest["fdl:id"]) !== id)
   )
     throw new FdlError("Invalid commit manifest");
   const index = new Map<string, DataFile[]>();
@@ -187,13 +168,13 @@ export async function open(
   for (let i = 0; i < missing.length; i += 4)
     await Promise.all(
       missing.slice(i, i + 4).map(async (r) => {
-        const active = await loadInventory(store, dataset.commit, r);
+        const active = await loadInventory(store, commit, r);
         if (active) index.set(qualified(r.name), active);
       }),
     );
   return {
-    commit: dataset.commit,
-    number: dataset.version,
+    commit,
+    number,
     created: manifest.created,
     manifest,
     inventory: index,
@@ -261,7 +242,8 @@ export const tableFiles = (version: Version, table: string): DataFile[] | undefi
 async function loadInventory(store: Store, commit: string, r: Resource, limits?: InventoryLimits) {
   const name = qualified(r.name);
   const legacy = r["fdl:files"];
-  const active = await inventory(store, commit, name, r.schema?.fields ?? [], limits);
+  const plan = await inventory(store, commit, name, r.schema?.fields ?? [], limits);
+  const active = await plan?.dataFiles();
   if (!active) {
     if (legacy) return; // An older mirror may have only position-delete Parquet.
     throw new FdlError("Missing catalog table " + name);
@@ -283,6 +265,24 @@ async function loadInventory(store: Store, commit: string, r: Resource, limits?:
       throw new FdlError("Catalog disagrees with manifest for " + name);
   }
   return active;
+}
+
+/** Physical data and delete objects only. Does not read Parquet or Puffin bodies. */
+export async function tableObjects(store: Store, version: Version, table: string) {
+  const r = tableOf(version, table);
+  if (!r) return;
+  const legacy = r["fdl:files"];
+  if (legacy)
+    return legacy.flatMap((f) =>
+      (f.deletes ? [f, f.deletes] : [f]).map(({ path, bytes }) => ({
+        key: keyOf(path, table),
+        bytes,
+      })),
+    );
+  const name = qualified(table);
+  const plan = await inventory(store, version.commit, name, r.schema?.fields ?? []);
+  if (!plan) throw new FdlError("Missing catalog table " + name);
+  return plan.objects();
 }
 
 /** Resolve one table from an already verified descriptor, without reading the release list again. */

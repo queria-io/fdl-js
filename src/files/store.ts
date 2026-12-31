@@ -1,23 +1,5 @@
-// Where a dataset is read from
-
-/**
- * A read-only view of a dataset's root. Keys are the layout's paths relative
- * to the root (datapackage.json, datapackage-<ID>.json, tables/...)
- */
-export type Store = {
-  /**
-   * Names the place the store reads from (an http store's root, say). Caches shared between
-   * stores, such as a FooterCache, file entries under it, so one dataset's files are never taken
-   * for another's
-   */
-  readonly id?: string;
-  /** The object as text, or null when it is missing */
-  text: (key: string) => Promise<string | null>;
-  /** The object's size in bytes, or null when it is missing */
-  size: (key: string) => Promise<number | null>;
-  /** Bytes [offset, offset + length) of the object. Throws when it is missing */
-  range: (key: string, offset: number, length: number) => Promise<ArrayBuffer>;
-};
+import type { MetadataStore } from "../metadata.js";
+export type Store = MetadataStore;
 
 export class NotFoundError extends Error {
   constructor(readonly key: string) {

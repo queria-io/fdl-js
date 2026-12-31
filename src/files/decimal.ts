@@ -1,28 +1,9 @@
 import { type FileMetaData, parquetSchema, type SchemaElement, type SchemaTree } from "hyparquet";
 import { isListLike, isMapLike } from "hyparquet/src/schema.js";
-import { FdlError } from "./repo.js";
+import { fixed, unscaled } from "../decimal.js";
 
 const decimal = (s: SchemaElement) =>
   s.converted_type === "DECIMAL" || s.logical_type?.type === "DECIMAL";
-
-// Parquet stores the unscaled integer as INT32, INT64 or big-endian two's complement.
-const unscaled = (value: unknown): bigint => {
-  if (typeof value === "bigint") return value;
-  if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
-  if (value instanceof Uint8Array && value.length > 0 && value.length <= 16) {
-    let n = (value[0] ?? 0) >= 128 ? -1n : 0n;
-    for (const byte of value) n = (n << 8n) | BigInt(byte);
-    return n;
-  }
-  throw new FdlError("invalid Parquet decimal");
-};
-
-const fixed = (value: unknown, scale: number): string => {
-  const n = unscaled(value);
-  if (scale === 0) return n.toString();
-  const digits = (n < 0n ? -n : n).toString().padStart(scale + 1, "0");
-  return (n < 0n ? "-" : "") + digits.slice(0, -scale) + "." + digits.slice(-scale);
-};
 
 type Convert = (value: unknown) => unknown;
 
@@ -32,10 +13,7 @@ const converter = (node: SchemaTree): Convert | undefined => {
   if (decimal(element)) {
     const scale =
       element.logical_type?.type === "DECIMAL" ? element.logical_type.scale : (element.scale ?? 0);
-    // Iceberg decimals have at most 38 digits. Never pad to an arbitrary footer-supplied size.
-    if (!Number.isInteger(scale) || scale < 0 || scale > 38)
-      throw new FdlError("invalid decimal scale");
-    return (value) => (value == null ? value : fixed(value, scale));
+    return (value) => (value == null ? value : fixed(unscaled(value), scale));
   }
   const group = children[0];
   if (group && isListLike(node)) {

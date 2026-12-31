@@ -12,6 +12,7 @@ export {
   resolveTableFiles,
   type Resource,
   tableFiles,
+  tableObjects,
   tableNames,
   type Version,
 } from "./repo.js";

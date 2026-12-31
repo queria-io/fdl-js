@@ -160,12 +160,35 @@ export function parquetRelation(folder: string, files: DataFile[]) {
     : [];
   for (const f of files) {
     if (!f.deletes && !f.deleted) continue;
-    const positions = f.deletes
-      ? `SELECT pos FROM read_parquet(${quote(f.deletes.key)})`
-      : [...(f.deleted ?? [])].join(",");
+    if (!Number.isSafeInteger(f.rows) || f.rows < 0) throw new Error("Invalid data row count");
+    let positions: string;
+    if (f.deletes) {
+      const count = f.deletes.rows;
+      if (!Number.isSafeInteger(count) || count < 0 || count > f.rows)
+        throw new Error("Invalid delete count");
+      // Validate even empty delete files. A single NULL in NOT IN would hide every row.
+      positions = `SELECT unnest(CASE
+        WHEN count(*) = ${count} AND count(DISTINCT d.pos) = ${count}
+          AND count(*) FILTER (WHERE typeof(d.pos) NOT IN ('INTEGER','BIGINT','UINTEGER','UBIGINT')
+            OR d.pos < 0 OR d.pos >= ${f.rows}) = 0
+        THEN list(d.pos) ELSE error('Invalid delete positions') END)
+        FROM read_parquet(${quote(f.deletes.key)},hive_partitioning=false) AS d`;
+    } else {
+      const indices = [...(f.deleted ?? [])];
+      if (indices.some((i) => !Number.isSafeInteger(i) || i < 0 || i >= f.rows))
+        throw new Error("Invalid delete position");
+      positions = indices.join(",");
+    }
+    // One ordered scan per file. QUALIFY keeps every user column, including file_row_number.
+    const data = quote(f.key);
     parts.push(
-      `SELECT * EXCLUDE(file_row_number) FROM read_parquet(${quote(f.key)},file_row_number=true,hive_partitioning=false)` +
-        (positions ? ` WHERE file_row_number NOT IN (${positions})` : ""),
+      `SELECT * FROM read_parquet(${data},hive_partitioning=false)` +
+        (positions
+          ? ` WHERE CASE WHEN current_setting('preserve_insertion_order')
+             AND (SELECT sum(num_rows) FROM parquet_file_metadata(${data})) = ${f.rows}
+             THEN true ELSE error('Expected ordered scan with matching data row count') END
+             QUALIFY row_number() OVER () - 1 NOT IN (${positions})`
+          : ""),
     );
   }
   return "(" + parts.join(" UNION ALL BY NAME ") + ")";

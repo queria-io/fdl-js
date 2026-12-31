@@ -17,6 +17,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir packages/files install --frozen-lockfile
       - run: pnpm --dir packages/files test
+      - name: Check local mirror SQL
+        run: |
+          python3 -m venv "$RUNNER_TEMP/duckdb"
+          "$RUNNER_TEMP/duckdb/bin/python" -m pip install duckdb==1.5.1
+          "$RUNNER_TEMP/duckdb/bin/python" packages/files/test/mirror.py
       - run: pnpm check
       - run: pnpm typecheck
       - run: node --test .github/scripts/check-release.mjs

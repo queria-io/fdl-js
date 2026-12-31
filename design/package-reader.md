@@ -19,8 +19,12 @@ Use standards where they give readers an interoperable representation. Keep the 
 
 ## Implementation checkpoints
 
-- At `16e8857`, the [resolver](../src/repo.ts) can resolve a listed release from the version list alone. It checks the description for an unlisted commit and still accepts a legacy description path. The [package](../package.json) also exports an optional SQL entry point.
-- [PR #70](https://github.com/queria-io/fdl-js/pull/70) at `07e7e17` proposes direct dependency pins and moves SQL to a separate experiment. Check its merge status and the package exports before changing either feature. The new format still needs agreement with the publisher on version list fields and description locations.
+- The [package](../package.json) exports a single entry point with no runtime dependencies. Use `versions()` to list releases and `resolve()` to pin a commit. SQL lives in a [repository-only experiment](../experiments/sql/README.md) and is excluded from the npm package.
+- The [resolver](../src/repo.ts) needs only the version list for a listed release. It derives the Iceberg REST URL without probing the catalog. For an unlisted commit, it reads the description immediately to check the commit and its availability. There is no published hash to compare in that case.
+- `describe()` and `dependencies()` share one cached description. For a listed release, the resolver verifies the description bytes against the published SHA-256 before parsing. It tries the alternate path between `datapackage-<commit>.json` and `commits/<commit>.json` only after HTTP 404.
+- `dependencies()` returns direct pins, including declared hashes. It never requests upstream descriptions or follows transitive dependencies.
+
+For the next format, the publisher and reader still need to agree on version list fields and description locations.
 
 ## Acceptance checks for the next format
 

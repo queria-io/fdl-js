@@ -21,6 +21,17 @@ The Icebird dependency imports a Snappy implementation that initializes WebAssem
 
 For object copies, call `tableObjects(store, version, "main.sales")` after opening with an empty table list. This lists object keys and sizes without decoding deletion vectors. Use the row reader to apply deletes.
 
-The [SDB example](../examples/sdb.mjs) uses only the root SDK. DuckDB reads tables from the resolved Iceberg REST catalog. It requires a descriptor supported by `describe()`.
+## Index builds
+
+For an online index build, use the FDL source shipped with static-db-builder 0.27.0 and its supported FDL JS peer (0.37.x). The source resolves the release and attaches the pinned Iceberg catalog to DuckDB. It handles listed legacy descriptors under `commits/`. Neither optional entry point is needed.
+
+```js
+import { fdl } from "static-db-builder/source/fdl";
+const source = fdl("https://example.org/sample/", { schema: "main", version: "1.0.1" });
+```
+
+The [low-level example](../examples/sdb.mjs) illustrates catalog attachment for custom integrations. It requires a descriptor supported by `describe()`.
+
+Use the mirror when an offline job needs local files or repeated remote scans would exceed a request limit. A build that reads local Parquet with DuckDB can use both entry points: `fileStore` and `parquetRelation` from `/mirror`, and `open` and `tableFiles` from `/files`. A copy-only script needs just `mirror`. Store the mirror outside the deployed client. The generated index can be served without either entry point.
 
 Run `pnpm test:files` and `python test/files/mirror.py` with DuckDB installed.

@@ -21,14 +21,28 @@ npm install --ignore-scripts --no-audit --no-fund ./*.tgz
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import * as sdk from '@queria-io/fdl'
+import { registerHooks } from 'node:module'
+
+const loaded = new Set()
+const hook = registerHooks({
+  load(url, context, next) {
+    if (url.includes('/@queria-io/fdl/dist/files/')) loaded.add(url)
+    return next(url, context)
+  },
+})
+const sdk = await import('@queria-io/fdl')
+assert.equal(loaded.size, 0, 'the SQL entry point must not load file readers')
 
 const dir = 'node_modules/@queria-io/fdl'
 const pkg = JSON.parse(readFileSync(dir + '/package.json', 'utf8'))
 if (process.env.EXPECT_FILES === '1' || existsSync(dir + '/dist/files/index.js')) {
   assert.deepEqual(Object.keys(pkg.exports), ['.', './files', './mirror'])
   const files = await import('@queria-io/fdl/files')
+  const mirrorUrl = import.meta.resolve('@queria-io/fdl/mirror')
+  assert.ok(loaded.has(import.meta.resolve('@queria-io/fdl/files')))
+  assert.ok(!loaded.has(mirrorUrl), 'file reads must not load the Node mirror')
   const mirror = await import('@queria-io/fdl/mirror')
+  assert.ok(loaded.has(mirrorUrl))
   assert.equal(typeof files.open, 'function')
   assert.equal(typeof mirror.mirror, 'function')
   assert.equal(files.mirror, undefined)
@@ -36,6 +50,7 @@ if (process.env.EXPECT_FILES === '1' || existsSync(dir + '/dist/files/index.js')
 } else {
   assert.deepEqual(Object.keys(pkg.exports), ['.'])
 }
+hook.deregister()
 if (existsSync('run.mjs')) {
   assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError','FdlError','connect','connectCatalog','icebergResolver','metadataCache','resolve','versions'])
   await import('./run.mjs')

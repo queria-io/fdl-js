@@ -52,3 +52,5 @@ The optional store wrapper `metadataCache()` retains up to 16 completed entries 
 ## File consumers
 
 The optional [file reader](files.md) in the SDK serves callers that need physical files or a local mirror. It shares version selection with the SDK. It reads the path in a legacy release and verifies the descriptor against the listed hash when present. It uses the pinned snapshot and Puffin deletion vectors for new tables. These compatibility rules do not change the SQL package's public exports or describe() behavior.
+
+For ordinary online index builds, use the built-in FDL source in static-db-builder 0.27.0. Only import `/files` for physical access such as range reads and inventory, and `/mirror` for a local filesystem. The tarball test checks these module boundaries.

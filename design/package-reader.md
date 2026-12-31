@@ -48,3 +48,7 @@ Icebird 0.10.10 selects Bloom filters inside the scan after reading the footer. 
 The read-only `icebergResolver(catalogUrl)` and SQL use the same pinned reader. Prediction defaults on for this resolver and off for SQL (`prefetchMetadata`). For a simple namespace and table, start bounded reads of `snap-1.avro` and `data.avro` alongside the table request. Use the bytes only for paths actually selected by Icebird. Other layouts may waste two reads. Large data manifests require a suffix request. A large list can require a size check and full read.
 
 The optional store wrapper `metadataCache()` retains up to 16 completed entries of at most 256 KiB for 30 seconds. Its keys include store identity and commit. Use one cache per access scope and a fresh wrapper per request. Predictions belong to that request. Connection-level validated table metadata and the normal Parquet range cache keep their existing lifetimes.
+
+## File consumers
+
+The separate [file reader](../packages/files/README.md) serves callers that need physical files or a local mirror. It shares version selection with the SDK. It reads the path in a legacy release and verifies the descriptor against the listed hash when present. It uses the pinned snapshot and Puffin deletion vectors for new tables. These compatibility rules do not change the SQL package's public exports or describe() behavior.

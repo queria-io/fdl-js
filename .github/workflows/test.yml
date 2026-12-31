@@ -15,6 +15,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir packages/files install --frozen-lockfile
+      - run: pnpm --dir packages/files test
       - run: pnpm check
       - run: pnpm typecheck
       - run: node --test .github/scripts/check-release.mjs

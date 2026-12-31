@@ -10,7 +10,7 @@ import {
 } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
 import { asyncRow, type AsyncDataSource, type SqlPrimitive } from "squirreling";
-import { FdlError } from "./repo.js";
+import { FdlError } from "../../../src/repo.js";
 import { unscaled } from "./decimal.js";
 
 type Metadata = Awaited<ReturnType<typeof restCatalogLoadTable>>["metadata"];

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { FdlError } from "../src/index.js";
+import { FdlError } from "../../../src/index.js";
 import { transport } from "../src/transport.js";
 
 const root = "https://example.org/dataset/";

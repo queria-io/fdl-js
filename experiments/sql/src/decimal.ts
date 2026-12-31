@@ -1,4 +1,4 @@
-import { FdlError } from "./repo.js";
+import { FdlError } from "../../../src/repo.js";
 
 /** Parquet DECIMAL uses signed integers or big-endian two's complement bytes. */
 export function unscaled(value: unknown): bigint {

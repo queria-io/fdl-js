@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { connect } from "../src/sql.js";
-import { FdlError } from "../src/index.js";
+import { FdlError } from "../../../src/index.js";
 
 const root = "https://example.org/lake/";
 function serve(rewrite?: (key: string, data: Buffer) => Buffer, fixtureDir = "rest-repo") {
@@ -15,7 +15,9 @@ function serve(rewrite?: (key: string, data: Buffer) => Buffer, fixtureDir = "re
     expect(headers.get("authorization")).toBe("Bearer test");
     const key = path.slice(root.length);
     keys.push(key);
-    const file = await readFile(new URL("./fixture/" + fixtureDir + "/" + key, import.meta.url));
+    const file = await readFile(
+      new URL("../../../test/fixture/" + fixtureDir + "/" + key, import.meta.url),
+    );
     const data = rewrite?.(key, file) ?? file;
     if (init.method === "HEAD")
       return new Response(null, { headers: { "content-length": String(data.length) } });
@@ -163,7 +165,7 @@ it("reads safe columns even with a precision-sensitive sibling", async () => {
 });
 /** The ids DuckDB answers for each condition, as a bit per id in hexadecimal */
 const reference: { where: string; ids: string }[] = JSON.parse(
-  readFileSync(new URL("./fixture/precise/reference.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../../../test/fixture/precise/reference.json", import.meta.url), "utf8"),
 );
 const idsOf = (hex: string) => {
   const bits = BigInt(`0x${hex}`);

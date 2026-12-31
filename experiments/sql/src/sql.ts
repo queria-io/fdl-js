@@ -3,7 +3,7 @@ import { executeSql, extractTables, parseSql } from "squirreling";
 import { catalogAt } from "./catalog.js";
 import { exactSource } from "./physical.js";
 import { precisionPlan, withoutZone } from "./precision.js";
-import { resolve, type ResolveOptions } from "./repo.js";
+import { resolve, type ResolveOptions } from "../../../src/repo.js";
 import { wrapResult, type SqlResult } from "./result.js";
 import { transport } from "./transport.js";
 export type { SqlResult, ColumnData, Columns } from "./result.js";

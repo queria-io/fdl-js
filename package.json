@@ -1,12 +1,11 @@
 {
   "name": "@queria-io/fdl",
   "version": "0.36.0-next.0",
-  "description": "Resolve versioned FDL packages and optionally query their Iceberg REST catalogs with SQL",
+  "description": "Resolve FDL package versions and pinned dependencies to Iceberg REST catalog URLs",
   "keywords": [
     "data-package",
     "fdl",
-    "iceberg",
-    "sql"
+    "iceberg"
   ],
   "homepage": "https://github.com/queria-io/fdl-js#readme",
   "license": "MIT",
@@ -24,10 +23,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./sql": {
-      "types": "./dist/sql.d.ts",
-      "default": "./dist/sql.js"
     }
   },
   "publishConfig": {
@@ -40,7 +35,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
-    "fix": "oxlint --fix && oxfmt ."
+    "fix": "oxlint --fix && oxfmt .",
+    "test:sql": "vitest run experiments/sql/test",
+    "test:sdk": "vitest run --dir test"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
@@ -54,26 +51,6 @@
     "typescript": "^5.7.4",
     "vite": "^8.4.6",
     "vitest": "^4.1.0"
-  },
-  "peerDependencies": {
-    "hyparquet": "1.35.4",
-    "hyparquet-compressors": "1.1.6",
-    "icebird": "0.10.10",
-    "squirreling": "0.17.17"
-  },
-  "peerDependenciesMeta": {
-    "icebird": {
-      "optional": true
-    },
-    "squirreling": {
-      "optional": true
-    },
-    "hyparquet": {
-      "optional": true
-    },
-    "hyparquet-compressors": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=20"

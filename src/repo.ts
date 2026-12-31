@@ -24,12 +24,23 @@ export type Manifest = {
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type ResolveOptions = {
-  /** Used for every package, catalog, manifest and data request on this connection. */
+  /** Used only for the version list and package description. */
   fetch?: Fetch;
   /** latest (default), an exact version, an FDL caret range or a commit ID. */
   version?: string;
   /** Bearer token for this dataset, without the Bearer prefix. */
   token?: string;
+};
+
+/** A direct upstream package pinned by the publisher, not a floating version range. */
+export type Dependency = {
+  readonly name: string;
+  readonly id: string;
+  readonly url: string;
+  readonly version: string;
+  readonly commit: string;
+  readonly hash: string;
+  readonly catalogUrl: string;
 };
 
 export type Dataset = {
@@ -40,6 +51,8 @@ export type Dataset = {
   readonly catalogUrl: string;
   /** Read the package description separately from table data. */
   describe(): Promise<Manifest>;
+  /** Read direct pins without connecting to any upstream host. */
+  dependencies(): Promise<Readonly<Record<string, Dependency | undefined>>>;
 };
 
 export function datasetRoot(url: string): string {
@@ -149,6 +162,50 @@ function isManifest(body: Record<string, unknown>, commit: string): body is Mani
   );
 }
 
+function catalogUrl(root: string, commit: string) {
+  return root + "rest/" + commit;
+}
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function dependencies(manifest: Manifest) {
+  const pins = manifest["fdl:dependencies"];
+  const entries: Record<string, Dependency> = Object.create(null);
+  if (pins !== undefined) {
+    if (!Array.isArray(pins)) throw new FdlError("invalid fdl:dependencies");
+    for (const pin of pins) {
+      if (!isRecord(pin)) throw new FdlError("invalid dependency");
+      const { name, id, url, version, commit, hash } = pin;
+      if (
+        typeof name !== "string" ||
+        !/^[a-z_][a-z0-9_]*$/.test(name) ||
+        typeof id !== "string" ||
+        !UUID.test(id) ||
+        typeof url !== "string" ||
+        typeof version !== "string" ||
+        !numbers(version) ||
+        typeof commit !== "string" ||
+        !COMMIT.test(commit) ||
+        typeof hash !== "string" ||
+        !/^sha256:[0-9a-f]{64}$/.test(hash)
+      )
+        throw new FdlError("invalid dependency pin");
+      if (Object.hasOwn(entries, name)) throw new FdlError("duplicate dependency " + name);
+      const root = datasetRoot(url);
+      entries[name] = {
+        name,
+        id,
+        url: root,
+        version,
+        commit,
+        hash,
+        catalogUrl: catalogUrl(root, commit),
+      };
+    }
+  }
+  return entries;
+}
+
 /** Resolve a version once. A published version needs just the version list. */
 export async function resolve(
   url: string,
@@ -177,7 +234,7 @@ export async function resolve(
   const commit = entry?.["fdl:commit"] ?? version;
   if (!COMMIT.test(commit)) throw new FdlError("invalid commit in version list");
 
-  async function describe(): Promise<Manifest> {
+  async function loadManifest(): Promise<Manifest> {
     // Only accept the two known paths for this ID, never arbitrary URLs from JSON.
     const current = "datapackage-" + commit + ".json";
     const legacy = "commits/" + commit + ".json";
@@ -193,11 +250,19 @@ export async function resolve(
   }
 
   // Only the description can confirm that an unpublished commit exists and is live.
-  const unlisted = entry ? undefined : await describe();
+  let pending: Promise<Manifest> | undefined;
+  function description() {
+    return (pending ??= loadManifest().catch((error: unknown) => {
+      pending = undefined;
+      throw error;
+    }));
+  }
+  if (!entry) await description();
   return {
     version: entry?.["fdl:version"],
     commit,
-    catalogUrl: root + "rest/" + commit,
-    describe: unlisted ? async () => unlisted : describe,
+    catalogUrl: catalogUrl(root, commit),
+    describe: async () => structuredClone(await description()),
+    dependencies: async () => dependencies(await description()),
   };
 }

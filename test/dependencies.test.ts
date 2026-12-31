@@ -1,0 +1,77 @@
+import { expect, it, vi } from "vitest";
+import { resolve, FdlError } from "../src/index.js";
+
+const root = "https://example.org/finance/";
+const commit = "01a2c94b-1549-7234-8594-079f990ffcd5";
+const pin = {
+  name: "company",
+  url: "https://other.example.org/company",
+  id: "0199a000-0000-7000-8000-000000000001",
+  version: "2.1.3",
+  commit: "019b57a1-0000-7000-8000-000000000001",
+  hash: "sha256:" + "a".repeat(64),
+};
+function source(pins?: unknown) {
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer parent");
+    if (url === root + "datapackage.json")
+      return Response.json({ resources: [{ "fdl:version": "1.2.3", "fdl:commit": commit }] });
+    expect(url).toBe(root + "datapackage-" + commit + ".json");
+    return Response.json({
+      $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
+      name: "finance",
+      created: "2026-01-01T00:00:00Z",
+      "fdl:commit": commit,
+      resources: [],
+      "fdl:dependencies": pins,
+      "fdl:definitions": [pin],
+    });
+  });
+}
+
+it("resolves direct pinned catalogs from one shared description without fetching upstream", async () => {
+  const fetch = source([pin, { ...pin, name: "industry", url: "https://data.example.org/i/" }]);
+  const db = await resolve(root, { token: "parent", fetch });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [metadata, deps] = await Promise.all([db.describe(), db.dependencies()]);
+  expect(deps.company).toEqual({
+    ...pin,
+    url: pin.url + "/",
+    catalogUrl: pin.url + "/rest/" + pin.commit,
+  });
+  expect(deps.industry?.catalogUrl).toBe("https://data.example.org/i/rest/" + pin.commit);
+  metadata["fdl:dependencies"] = [];
+  expect((await db.dependencies()).company).toEqual(deps.company);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("does not treat definitions as data dependencies", async () => {
+  const db = await resolve(root, { token: "parent", fetch: source() });
+  expect(Object.keys(await db.dependencies())).toEqual([]);
+});
+
+it.each([
+  { pins: { company: pin } },
+  { pins: [pin, pin] },
+  { pins: [null] },
+  ...[
+    { commit: "../bad" },
+    { id: "bad" },
+    { version: "^2" },
+    { name: "a.b" },
+    { hash: "missing" },
+    { url: "https://user:password@example.org/" },
+    { url: "https://example.org/?token=secret" },
+  ].map((change) => ({ pins: [{ ...pin, ...change }] })),
+])("rejects malformed pins %#", async ({ pins }) => {
+  const db = await resolve(root, { token: "parent", fetch: source(pins) });
+  await expect(db.dependencies()).rejects.toThrow(FdlError);
+});
+it("allows retry after a failed description request", async () => {
+  const fetch = source([pin]);
+  const db = await resolve(root, { token: "parent", fetch });
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(db.describe()).rejects.toThrow(/503/);
+  expect((await db.dependencies()).company?.commit).toBe(pin.commit);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});

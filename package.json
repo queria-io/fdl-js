@@ -1,13 +1,12 @@
 {
   "name": "@queria-io/fdl",
   "version": "0.0.0-semantic-release",
-  "description": "Read versioned FDL datasets through static Iceberg REST catalogs with Icebird and hyparquet",
+  "description": "Resolve versioned FDL packages and optionally query their Iceberg REST catalogs with SQL",
   "keywords": [
-    "cloudflare-workers",
+    "data-package",
     "fdl",
-    "hyparquet",
     "iceberg",
-    "parquet"
+    "sql"
   ],
   "homepage": "https://github.com/queria-io/fdl-js#readme",
   "license": "MIT",
@@ -26,13 +25,9 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./duckdb": {
-      "types": "./dist/duckdb.d.ts",
-      "default": "./dist/duckdb.js"
-    },
-    "./node": {
-      "types": "./dist/node.d.ts",
-      "default": "./dist/node.js"
+    "./sql": {
+      "types": "./dist/sql.d.ts",
+      "default": "./dist/sql.js"
     }
   },
   "publishConfig": {
@@ -46,20 +41,28 @@
     "check": "oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt ."
   },
-  "dependencies": {
-    "fzstd": "^0.1.1",
-    "hyparquet": "~1.32.0",
-    "icebird": "0.10.10",
-    "squirreling": "0.17.17"
-  },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
     "@types/node": "^22.0.0",
+    "icebird": "0.10.10",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",
+    "squirreling": "0.17.17",
     "typescript": "^5.7.4",
     "vite": "^8.4.6",
     "vitest": "^4.1.0"
+  },
+  "peerDependencies": {
+    "icebird": "0.10.10",
+    "squirreling": "0.17.17"
+  },
+  "peerDependenciesMeta": {
+    "icebird": {
+      "optional": true
+    },
+    "squirreling": {
+      "optional": true
+    }
   },
   "release": {
     "branches": [

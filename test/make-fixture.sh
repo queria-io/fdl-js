@@ -2,7 +2,6 @@
 # Builds test/fixture/rest-repo with the fdl v2 command (https://github.com/queria-io/fdl).
 # Usage: FDL=fdl PYTHON=python test/make-fixture.sh
 # PYTHON has duckdb 2 or later with the ducklake extension installed.
-# Keep the older repo/ as a preview-format fixture.
 set -euo pipefail
 cd "$(dirname "$0")/fixture"
 FDL=$(command -v "${FDL:-fdl}")
@@ -72,16 +71,3 @@ rm -rf rest-repo/profiles rest-repo/history rest-repo/releases rest-repo/commits
 # The reader needs only pinned REST responses and the Avro and Puffin objects.
 rm -rf rest-repo/rest/v1 rest-repo/assets
 find rest-repo/catalog -name "*.metadata.json" -delete
-# A plain Parquet file for the row group filters: kind is not sorted, so only its bloom filter
-# tells the groups apart; addr is sorted, in code point order
-"$PYTHON" - <<'PY'
-import duckdb
-duckdb.connect().execute("""
-COPY (
-  SELECT i AS n,
-    CASE WHEN i % 2 = 0 THEN 'a' WHEN i % 3 = 0 THEN 'z' ELSE chr((98 + i // 2048)::INTEGER) END AS kind,
-    CASE WHEN i < 4096 THEN '大阪府' WHEN i < 8192 THEN '東京都' ELSE '神奈川県' END || printf('%05d', i) AS addr
-  FROM range(10240) t(i) ORDER BY i
-) TO 'kinds.parquet' (ROW_GROUP_SIZE 2048, COMPRESSION zstd)
-""")
-PY

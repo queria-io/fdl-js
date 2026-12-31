@@ -1,6 +1,6 @@
 {
   "name": "@queria-io/fdl",
-  "version": "0.0.0-semantic-release",
+  "version": "0.36.0-next.0",
   "description": "Resolve versioned FDL packages and optionally query their Iceberg REST catalogs with SQL",
   "keywords": [
     "data-package",
@@ -31,7 +31,8 @@
     }
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "next"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -44,6 +45,8 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
     "@types/node": "^22.0.0",
+    "hyparquet": "1.35.4",
+    "hyparquet-compressors": "1.1.6",
     "icebird": "0.10.10",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",
@@ -53,6 +56,8 @@
     "vitest": "^4.1.0"
   },
   "peerDependencies": {
+    "hyparquet": "1.35.4",
+    "hyparquet-compressors": "1.1.6",
     "icebird": "0.10.10",
     "squirreling": "0.17.17"
   },
@@ -62,46 +67,13 @@
     },
     "squirreling": {
       "optional": true
+    },
+    "hyparquet": {
+      "optional": true
+    },
+    "hyparquet-compressors": {
+      "optional": true
     }
-  },
-  "release": {
-    "branches": [
-      "main"
-    ],
-    "plugins": [
-      [
-        "@semantic-release/commit-analyzer",
-        {
-          "preset": "conventionalcommits",
-          "releaseRules": [
-            {
-              "breaking": true,
-              "release": "minor"
-            }
-          ]
-        }
-      ],
-      [
-        "@semantic-release/release-notes-generator",
-        {
-          "preset": "conventionalcommits"
-        }
-      ],
-      [
-        "@semantic-release/npm",
-        {
-          "npmPublish": false
-        }
-      ],
-      [
-        "@semantic-release/github",
-        {
-          "successComment": false,
-          "failComment": false,
-          "releasedLabels": false
-        }
-      ]
-    ]
   },
   "engines": {
     "node": ">=20"

@@ -1,6 +1,7 @@
 export {
   resolve,
   type ResolveOptions,
+  type Fetch,
   type Dataset,
   type Manifest,
   type Resource,

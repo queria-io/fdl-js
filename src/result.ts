@@ -32,28 +32,29 @@ async function* chunks(result: QueryResults, ahead = 1): AsyncGenerator<Chunk> {
     : rowsToBatches(result.rows(), result.columns, { signal });
   // Leave streamed results demand-driven. For a full collection, overlap
   // deferred column reads from a bounded number of batches in source order.
-  const pending: Promise<Chunk>[] = [];
+  type Outcome = { chunk: Chunk } | { error: unknown };
+  const pending: Promise<Outcome>[] = [];
+  async function take() {
+    const outcome = await pending.shift();
+    if (!outcome) throw new Error("Missing pending batch");
+    if ("error" in outcome) throw outcome.error;
+    signal?.throwIfAborted();
+    return outcome.chunk;
+  }
   for await (const batch of source) {
     signal?.throwIfAborted();
     const rows = selectedRowCount(batch.selection);
     if (!rows) continue;
     const read = Promise.all(
       result.columns.map((_, columnIndex) => readBatchColumn({ batch, columnIndex, signal })),
-    ).then((vectors) => ({ rows, vectors }));
-    // A later batch can reject before the first resolves.
-    void read.catch(() => {});
+    ).then(
+      (vectors) => ({ chunk: { rows, vectors } }),
+      (error: unknown) => ({ error }),
+    );
     pending.push(read);
-    if (pending.length >= ahead) {
-      const chunk = await pending.shift()!;
-      signal?.throwIfAborted();
-      yield chunk;
-    }
+    if (pending.length >= ahead) yield await take();
   }
-  for (const read of pending) {
-    const chunk = await read;
-    signal?.throwIfAborted();
-    yield chunk;
-  }
+  while (pending.length) yield await take();
 }
 
 // Infer storage from the whole result, since a leading batch may contain only nulls.
@@ -77,6 +78,21 @@ function storage(vectors: ColumnVector[], rows: number): ColumnData["values"] {
       : [];
 }
 
+function allocateLike(values: NumericArray, rows: number): NumericArray {
+  if (values instanceof BigInt64Array) return new BigInt64Array(rows);
+  if (values instanceof BigUint64Array) return new BigUint64Array(rows);
+  if (values instanceof Int8Array) return new Int8Array(rows);
+  if (values instanceof Uint8ClampedArray) return new Uint8ClampedArray(rows);
+  if (values instanceof Uint8Array) return new Uint8Array(rows);
+  if (values instanceof Int16Array) return new Int16Array(rows);
+  if (values instanceof Uint16Array) return new Uint16Array(rows);
+  if (values instanceof Int32Array) return new Int32Array(rows);
+  if (values instanceof Uint32Array) return new Uint32Array(rows);
+  if (values instanceof Float32Array) return new Float32Array(rows);
+  if (values instanceof Float64Array) return new Float64Array(rows);
+  throw new Error("Unsupported numeric array");
+}
+
 function column(vectors: ColumnVector[], rows: number): ColumnData {
   const first = vectors[0];
   // Keep the physical element type on native scans, even across row groups.
@@ -87,8 +103,7 @@ function column(vectors: ColumnVector[], rows: number): ColumnData {
         v.type === "typed" && v.values.constructor === first.values.constructor,
     )
   ) {
-    const ArrayType = first.values.constructor as new (n: number) => NumericArray;
-    const values = new ArrayType(rows);
+    const values = allocateLike(first.values, rows);
     let valid: Uint8Array | undefined;
     let offset = 0;
     for (const vector of vectors) {
@@ -114,7 +129,10 @@ function column(vectors: ColumnVector[], rows: number): ColumnData {
       else if (value == null) {
         valid ??= new Uint8Array(rows).fill(1);
         valid[offset] = 0;
-      } else values[offset] = value as number | bigint;
+      } else if (values instanceof BigInt64Array && typeof value === "bigint")
+        values[offset] = value;
+      else if (values instanceof Float64Array && typeof value === "number") values[offset] = value;
+      else throw new Error("Unexpected column value");
     }
   }
   return valid ? { values, valid } : { values };
@@ -128,7 +146,11 @@ function materialize(names: readonly string[], parts: Chunk[]): Columns {
       names.map((name, i) => [
         name,
         column(
-          parts.map((p) => p.vectors[i]!),
+          parts.map((p) => {
+            const vector = p.vectors[i];
+            if (!vector) throw new Error("Missing vector for " + name);
+            return vector;
+          }),
           rows,
         ),
       ]),

@@ -108,3 +108,61 @@ it("fails closed on denied access", async () => {
   vi.stubGlobal("fetch", async () => new Response(null, { status: 403 }));
   await expect(resolve(root, { version: commit })).rejects.toThrow("403");
 });
+
+it("uses injected fetch and the listed commits path by version or ID", async () => {
+  const path = "commits/" + commit + ".json";
+  const legacy = { ...manifest, $schema: "https://fdl.queria.io/profiles/2/datapackage.json" };
+  const external = vi.fn(async () => {
+    throw new Error("global fetch must not be used");
+  });
+  vi.stubGlobal("fetch", external);
+  for (const version of ["2.0.1", commit]) {
+    const injected = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(init?.redirect).toBe("error");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer example");
+      if (url === root + "datapackage.json")
+        return Response.json({ resources: [{ ...last, path }] });
+      if (url === root + path) return Response.json(legacy);
+      throw new Error("unexpected URL");
+    });
+    const dataset = await resolve(root, { version, fetch: injected, token: "example" });
+    expect(injected).toHaveBeenCalledTimes(1);
+    expect(await dataset.describe()).toEqual(legacy);
+    expect(injected).toHaveBeenCalledTimes(2);
+  }
+  expect(external).not.toHaveBeenCalled();
+});
+
+it("finds unpublished legacy commits only after 404s", async () => {
+  const calls: string[] = [];
+  const dataset = await resolve(root, {
+    version: commit,
+    fetch: async (url) => {
+      calls.push(url.slice(root.length));
+      if (url === root + "commits/" + commit + ".json")
+        return Response.json({
+          ...manifest,
+          $schema: "https://fdl.queria.io/profiles/2/datapackage.json",
+        });
+      return new Response(null, { status: 404 });
+    },
+  });
+  expect((await dataset.describe())["fdl:commit"]).toBe(commit);
+  expect(calls).toEqual(["datapackage.json", last.path, "commits/" + commit + ".json"]);
+});
+
+it("does not retry an unauthorized, withdrawn or expired description at an alternate URL", async () => {
+  for (const status of [401, 403, 500, "fdl:withdrawn", "fdl:expired"]) {
+    const fetch = vi.fn(async (url: string) => {
+      if (url === root + "datapackage.json") return Response.json(list);
+      return typeof status === "number"
+        ? new Response(null, { status })
+        : Response.json({ [status]: "removed" });
+    });
+    const dataset = await resolve(root, { fetch });
+    await expect(dataset.describe()).rejects.toThrow(
+      typeof status === "number" ? FdlError : ExpiredError,
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+  }
+});

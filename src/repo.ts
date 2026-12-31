@@ -21,7 +21,11 @@ export type Manifest = {
   [key: string]: unknown;
 };
 
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
 export type ResolveOptions = {
+  /** Used for every package, catalog, manifest and data request on this connection. */
+  fetch?: Fetch;
   /** latest (default), an exact version, an FDL caret range or a commit ID. */
   version?: string;
   /** Bearer token for this dataset, without the Bearer prefix. */
@@ -61,6 +65,7 @@ export function authInit(token?: string): RequestInit {
 }
 
 type Listed = {
+  path?: string;
   "fdl:version": string;
   "fdl:commit": string;
   "fdl:expired"?: string;
@@ -75,7 +80,8 @@ function numbers(version: string): number[] | undefined {
   return parts.every(Number.isSafeInteger) ? parts : undefined;
 }
 
-const compare = (a: number[], b: number[]) => a.reduce((order, n, i) => order || n - b[i]!, 0);
+const compare = (a: number[], b: number[]) =>
+  a.reduce((order, n, i) => order || n - (b[i] ?? 0), 0);
 
 function matches(revision: string): (v: number[]) => boolean {
   if (revision === "latest") return () => true;
@@ -103,36 +109,64 @@ function select(list: Listed[], revision: string): Listed {
   return best.v;
 }
 
-async function documentAt(
-  root: string,
-  key: string,
-  token?: string,
-): Promise<Record<string, unknown> | undefined> {
-  const response = await fetch(root + key, authInit(token));
-  if (response.status === 404) return;
-  if (!response.ok) throw new FdlError("HTTP " + response.status + " reading " + key);
-  const body: unknown = await response.json();
-  if (!body || typeof body !== "object" || Array.isArray(body))
-    throw new FdlError("invalid " + key);
-  return body as Record<string, unknown>;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isListed(value: unknown): value is Listed {
+  return (
+    isRecord(value) &&
+    typeof value["fdl:version"] === "string" &&
+    typeof value["fdl:commit"] === "string" &&
+    (value.path === undefined || typeof value.path === "string") &&
+    (value["fdl:withdrawn"] === undefined || typeof value["fdl:withdrawn"] === "string") &&
+    (value["fdl:expired"] === undefined || typeof value["fdl:expired"] === "string")
+  );
+}
+
+function isResource(value: unknown): value is Resource {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.type === undefined || typeof value.type === "string") &&
+    (value.path === undefined ||
+      typeof value.path === "string" ||
+      (Array.isArray(value.path) && value.path.every((p) => typeof p === "string")))
+  );
+}
+
+function isManifest(body: Record<string, unknown>, commit: string): body is Manifest {
+  return (
+    body["fdl:commit"] === commit &&
+    typeof body.$schema === "string" &&
+    (body.$schema.endsWith("/schemas/v2/manifest.json") ||
+      body.$schema.endsWith("/profiles/2/datapackage.json")) &&
+    (body.id === undefined || typeof body.id === "string") &&
+    typeof body.name === "string" &&
+    typeof body.created === "string" &&
+    Array.isArray(body.resources) &&
+    body.resources.every(isResource)
+  );
 }
 
 /** Resolve a version once. A published version needs just the version list. */
 export async function resolve(
   url: string,
-  { version = "latest", token }: ResolveOptions = {},
+  { version = "latest", token, fetch: request = globalThis.fetch }: ResolveOptions = {},
 ): Promise<Dataset> {
   const root = datasetRoot(url);
-  const catalog = await documentAt(root, "datapackage.json", token);
-  if (
-    catalog &&
-    (!Array.isArray(catalog.resources) ||
-      !catalog.resources.every(
-        (v) => v && typeof v["fdl:version"] === "string" && typeof v["fdl:commit"] === "string",
-      ))
-  )
-    throw new FdlError("invalid version list");
-  const list = (catalog?.resources ?? []) as Listed[];
+  async function documentAt(key: string) {
+    const response = await request(root + key, authInit(token));
+    if (response.status === 404) return;
+    if (!response.ok) throw new FdlError("HTTP " + response.status + " reading " + key);
+    const body: unknown = await response.json();
+    if (!isRecord(body)) throw new FdlError("invalid " + key);
+    return body;
+  }
+
+  const catalog = await documentAt("datapackage.json");
+  const list = catalog ? catalog.resources : [];
+  if (!Array.isArray(list) || !list.every(isListed)) throw new FdlError("invalid version list");
   const entry = COMMIT.test(version)
     ? list.find((v) => v["fdl:commit"] === version)
     : select(list, version);
@@ -144,20 +178,18 @@ export async function resolve(
   if (!COMMIT.test(commit)) throw new FdlError("invalid commit in version list");
 
   async function describe(): Promise<Manifest> {
-    // Derive the canonical key from the validated ID. Never send credentials to a path from JSON.
-    const key = "datapackage-" + commit + ".json";
-    const body = await documentAt(root, key, token);
+    // Only accept the two known paths for this ID, never arbitrary URLs from JSON.
+    const current = "datapackage-" + commit + ".json";
+    const legacy = "commits/" + commit + ".json";
+    const key = entry?.path === legacy ? legacy : current;
+    const body = (await documentAt(key)) ?? (await documentAt(key === legacy ? current : legacy));
     if (!body) throw new FdlError("missing " + key);
     if (body["fdl:withdrawn"] !== undefined)
       throw new ExpiredError("commit withdrawn: " + String(body["fdl:withdrawn"]));
-    if (
-      body["fdl:commit"] !== commit ||
-      typeof body.$schema !== "string" ||
-      !body.$schema.endsWith("/schemas/v2/manifest.json") ||
-      !Array.isArray(body.resources)
-    )
-      throw new FdlError("invalid manifest for " + commit);
-    return body as Manifest;
+    if (body["fdl:expired"] !== undefined)
+      throw new ExpiredError("commit expired: " + String(body["fdl:expired"]));
+    if (!isManifest(body, commit)) throw new FdlError("invalid manifest for " + commit);
+    return body;
   }
 
   // Only the description can confirm that an unpublished commit exists and is live.

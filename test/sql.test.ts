@@ -317,6 +317,26 @@ it("joins tables on the exact path when each exact column is in one of them", as
   ])
     await expect(rows(sql), sql).rejects.toThrow(/precision/);
 });
+it("skips the files and row groups that cannot match, and reads a small file once", async () => {
+  const keys = serve(undefined, "precise");
+  const db = await connect(root, { token: "test" });
+  const read = async (sql: string) => {
+    const from = keys.length;
+    const rows = await (await db.query(sql)).toArray();
+    return {
+      rows,
+      files: keys.slice(from).filter((k) => /\/precise\/[^/]*(?<!-delete)\.parquet$/.test(k)),
+    };
+  };
+  const all = await read('SELECT id FROM "main.precise" WHERE amount > 0');
+  expect(new Set(all.files).size).toBe(2);
+  expect(all.files).toHaveLength(2);
+  const one = await read('SELECT id FROM "main.precise" WHERE amount > 0 AND id = 7');
+  expect(one.rows).toEqual([{ id: 7n }]);
+  expect(one.files).toHaveLength(1);
+  const none = await read('SELECT id FROM "main.precise" WHERE amount > 0 AND id > 5000');
+  expect(none).toEqual({ rows: [], files: [] });
+});
 it("groups distinct microseconds before projecting results", async () => {
   expect(
     await select('SELECT count(*) AS n FROM "main.precise" WHERE id IN (3,4) GROUP BY stamp'),

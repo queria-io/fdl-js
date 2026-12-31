@@ -12,6 +12,7 @@ import { compressors } from "hyparquet-compressors";
 import { asyncRow, type AsyncDataSource, type SqlPrimitive } from "squirreling";
 import { FdlError } from "./repo.js";
 import { unscaled } from "./decimal.js";
+import { manifestLimits, mayMatch, statisticLimits } from "./prune.js";
 
 type Metadata = Awaited<ReturnType<typeof restCatalogLoadTable>>["metadata"];
 type Resolver = ReturnType<typeof urlResolver>;
@@ -67,6 +68,8 @@ function convert(field: Field, leaf: SchemaElement) {
   };
 }
 
+const AHEAD = 8;
+
 function size(value: bigint) {
   const n = Number(value);
   if (!Number.isSafeInteger(n) || n < 0) throw new FdlError("invalid Iceberg size or position");
@@ -79,9 +82,12 @@ export function exactSource(metadata: Metadata, resolver: Resolver): AsyncDataSo
   const schema = metadata.schemas.find((s) => s["schema-id"] === metadata["current-schema-id"]);
   if (!schema) throw new FdlError("missing current schema");
   const columns = schema.fields.map((f) => f.name);
+  const typed = new Map<string, { id: number; type: string }>();
+  for (const f of schema.fields)
+    if (typeof f.type === "string") typed.set(f.name, { id: f.id, type: f.type });
   return {
     columns,
-    scan: ({ columns: wanted, signal }) => ({
+    scan: ({ columns: wanted, where, signal }) => ({
       appliedWhere: false,
       appliedLimitOffset: false,
       async *rows() {
@@ -100,8 +106,14 @@ export function exactSource(metadata: Metadata, resolver: Resolver): AsyncDataSo
         const paths = new Set(dataEntries.map((e) => e.data_file.file_path));
         for (const path of positionDeletesMap.keys())
           if (!paths.has(path)) throw new FdlError("unknown delete target");
-        for (const entry of dataEntries) {
-          signal?.throwIfAborted();
+        // The engine still applies the predicate. This only skips files that hold no such row
+        const kept = dataEntries.filter(({ data_file: data }) =>
+          mayMatch(where, (name) => {
+            const column = typed.get(name);
+            return column && manifestLimits(column, data.lower_bounds, data.upper_bounds);
+          }),
+        );
+        const open = async (entry: (typeof kept)[number]) => {
           const data = entry.data_file;
           if (data.file_format.toLowerCase() !== "parquet") throw new FdlError("expected Parquet");
           const total = size(data.record_count);
@@ -113,8 +125,26 @@ export function exactSource(metadata: Metadata, resolver: Resolver): AsyncDataSo
           for (const p of deleted)
             if (size(p) >= total) throw new FdlError("invalid delete position");
           const file = await resolver.reader(data.file_path, size(data.file_size_in_bytes));
-          const footer = await parquetMetadataAsync(file);
+          // Statistics of timestamps in microseconds, as the rows are read
+          const footer = await parquetMetadataAsync(file, { parsers });
           if (size(footer.num_rows) !== total) throw new FdlError("Parquet row count mismatch");
+          return { total, deleted, file, footer };
+        };
+        // Footers are read ahead, a few at a time. Rows still come in the order of the files
+        const opened: ReturnType<typeof open>[] = [];
+        const ahead = (from: number) => {
+          const to = Math.min(kept.length, from + AHEAD - opened.length);
+          for (const entry of kept.slice(from, to)) {
+            const pending = open(entry);
+            pending.catch(() => undefined);
+            opened.push(pending);
+          }
+          return to;
+        };
+        for (let next = ahead(0); opened.length; next = ahead(next)) {
+          signal?.throwIfAborted();
+          const { total, deleted, file, footer } = await opened[0];
+          opened.shift();
           const leaves = parquetSchema(footer).children.map((c) => c.element);
           const projection = names.map((name) => {
             const field = schema.fields.find((f) => f.name === name);
@@ -142,6 +172,23 @@ export function exactSource(metadata: Metadata, resolver: Resolver): AsyncDataSo
           for (const group of footer.row_groups) {
             signal?.throwIfAborted();
             const end = start + size(group.num_rows);
+            const limits = (name: string) => {
+              const column = typed.get(name);
+              const leaf = column && leaves.find((c) => c.field_id === column.id);
+              const statistics = leaf
+                ? group.columns.find(
+                    ({ meta_data: m }) =>
+                      m?.path_in_schema.length === 1 && m.path_in_schema[0] === leaf.name,
+                  )?.meta_data?.statistics
+                : undefined;
+              return column && statistics
+                ? statisticLimits(column.type, statistics.min_value, statistics.max_value)
+                : undefined;
+            };
+            if (!mayMatch(where, limits)) {
+              start = end;
+              continue;
+            }
             const rows = physical.length
               ? await parquetReadObjects({
                   file,

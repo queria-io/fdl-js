@@ -65,6 +65,8 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
           (range !== null && range !== "bytes " + start + "-" + (end - 1) + "/" + byteLength)
         )
           throw new FdlError("invalid Iceberg range response");
+        // A small file arrives whole with its footer. Keep it for the row groups
+        if (start === 0 && end === byteLength) full = data;
         return data;
       },
     };

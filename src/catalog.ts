@@ -1,6 +1,6 @@
 import { type restCatalogLoadTable } from "icebird";
 import { parseIcebergJson } from "icebird/src/json.js";
-import { FdlError } from "../../../src/repo.js";
+import { FdlError } from "./repo.js";
 import type { transport } from "./transport.js";
 
 export type Metadata = Awaited<ReturnType<typeof restCatalogLoadTable>>["metadata"];
@@ -13,8 +13,8 @@ function record(value: unknown): value is Record<string, unknown> {
 // catalog JSON and objects, retaining Icebird's lossless snapshot ID parser.
 export async function catalogAt(url: string, { request }: ReturnType<typeof transport>) {
   const base = url + "/v1/";
-  async function get(path: string) {
-    const response = await request(base + path);
+  async function get(path: string, signal?: AbortSignal) {
+    const response = await request(base + path, { signal });
     if (!response.ok)
       throw new FdlError("Iceberg REST HTTP " + response.status + " reading " + path);
     const body: unknown = parseIcebergJson(await response.text());
@@ -29,7 +29,7 @@ export async function catalogAt(url: string, { request }: ReturnType<typeof tran
     (prefix && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))
   )
     throw new FdlError("Invalid catalog prefix");
-  return async (ref: string) => {
+  return async (ref: string, signal?: AbortSignal) => {
     const names = ref.split(".");
     const table = names.pop();
     if (!table || [...names, table].some((name) => !name || /[\\/?#]/.test(name)))
@@ -37,9 +37,14 @@ export async function catalogAt(url: string, { request }: ReturnType<typeof tran
     const ns = names.map(encodeURIComponent).join("%1F") || "main";
     const body = await get(
       (prefix ? prefix + "/" : "") + "namespaces/" + ns + "/tables/" + encodeURIComponent(table),
+      signal,
     );
     const metadata = body.metadata;
     if (!isTable(metadata)) throw new FdlError("Invalid Iceberg metadata for " + ref);
+    const expected =
+      url.slice(0, url.lastIndexOf("/rest/")) + "/catalog/" + url.split("/").at(-1) + "/";
+    if (!new URL(metadata.location).href.startsWith(expected))
+      throw new FdlError("Iceberg table outside pinned commit");
     return metadata;
   };
 }

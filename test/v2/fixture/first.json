@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/catalog.json",
+  "profile": "data-package-catalog",
+  "id": "01a2c9e9-b752-765e-b588-0082c46be4f5",
+  "name": "sample",
+  "resources": [
+    {
+      "name": "1.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2c9e9-c0f9-76b3-a17b-e9c68eb37c54.json",
+      "hash": "sha256:0670a70280a116117e206a86fb4c4b48c21eaea6809d76a3908ecec215dca7aa",
+      "fdl:version": "1.0.0",
+      "fdl:commit": "01a2c9e9-c0f9-76b3-a17b-e9c68eb37c54",
+      "fdl:catalog": "catalog/01a2c9e9-c0f9-76b3-a17b-e9c68eb37c54/",
+      "fdl:published": "2026-12-31T02:24:30Z",
+      "created": "2026-12-31T02:24:29Z",
+      "fdl:author": {
+        "name": "Test"
+      },
+      "fdl:message": "first"
+    }
+  ]
+}

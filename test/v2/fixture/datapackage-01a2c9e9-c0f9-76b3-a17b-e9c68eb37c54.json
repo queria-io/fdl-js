@@ -1,0 +1,124 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/manifest.json",
+  "id": "01a2c9e9-b752-765e-b588-0082c46be4f5",
+  "name": "sample",
+  "resources": [
+    {
+      "name": "main.blank",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "n",
+            "fdl:id": 1
+          }
+        ]
+      },
+      "fdl:lastColumnId": 1,
+      "mediatype": "application/vnd.apache.parquet",
+      "fdl:profile": {
+        "path": "profiles/b5f6484524311edd8886f4402664980a593f16e051639f9ba8f3759277ebc99b.json",
+        "bytes": 198,
+        "hash": "sha256:b5f6484524311edd8886f4402664980a593f16e051639f9ba8f3759277ebc99b"
+      }
+    },
+    {
+      "name": "main.sales",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "id",
+            "fdl:id": 1
+          },
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "shop_id",
+            "fdl:id": 2
+          },
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "amount",
+            "fdl:id": 3
+          }
+        ]
+      },
+      "fdl:lastColumnId": 3,
+      "mediatype": "application/vnd.apache.parquet",
+      "fdl:profile": {
+        "path": "profiles/152e685cb8e934279f0aee64b27fd2d09daecb97de58f8ecb40538e45742f86f.json",
+        "bytes": 1520,
+        "hash": "sha256:152e685cb8e934279f0aee64b27fd2d09daecb97de58f8ecb40538e45742f86f"
+      }
+    },
+    {
+      "name": "main.shops",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "integer",
+            "fdl:type": "int",
+            "name": "id",
+            "fdl:id": 1
+          },
+          {
+            "type": "string",
+            "fdl:type": "string",
+            "name": "region",
+            "fdl:id": 2
+          }
+        ]
+      },
+      "fdl:lastColumnId": 2,
+      "mediatype": "application/vnd.apache.parquet",
+      "fdl:profile": {
+        "path": "profiles/136dadf8542b6d806614fbab2279e0bd3b42198e795923ec5a71cfa6e6ba4f0a.json",
+        "bytes": 619,
+        "hash": "sha256:136dadf8542b6d806614fbab2279e0bd3b42198e795923ec5a71cfa6e6ba4f0a"
+      }
+    },
+    {
+      "name": "README.md",
+      "path": "assets/0350c39f4851ff2ddde02e010f53048a4c1dd68dd0c94b7d9e418a60176079fc",
+      "bytes": 9,
+      "hash": "sha256:0350c39f4851ff2ddde02e010f53048a4c1dd68dd0c94b7d9e418a60176079fc",
+      "mediatype": "text/markdown",
+      "fdl:about": [
+        ""
+      ],
+      "fdl:role": "guide"
+    }
+  ],
+  "licenses": [
+    {
+      "name": "CC0-1.0",
+      "title": "CC0 1.0 Universal",
+      "path": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "fdl:commercialUse": true,
+      "fdl:shareAlike": false,
+      "fdl:attributionRequired": false
+    }
+  ],
+  "fdl:ducklakeCatalog": {
+    "bytes": 339968,
+    "hash": "sha256:81c56755e981f467d8f4b035b2ec3c6ff32711728ab722c135fb737449215d56",
+    "dataPath": "https://example.org/lake/tables/",
+    "path": "commits/01a2c9e9-c0f9-76b3-a17b-e9c68eb37c54.db"
+  },
+  "fdl:author": {
+    "name": "Test"
+  },
+  "fdl:message": "first",
+  "fdl:commit": "01a2c9e9-c0f9-76b3-a17b-e9c68eb37c54",
+  "created": "2026-12-31T02:24:29Z"
+}

@@ -9,21 +9,31 @@ if [[ $# -eq 1 ]]; then
 else
   pnpm pack --pack-destination "$tmp"
 fi
+# A historical resolver-only tarball can still be selected by the release workflow.
+if [[ $# -eq 0 ]] || tar -tzf "$tmp"/*.tgz | grep -x 'package/dist/sql.js' > /dev/null; then
+  node test/v2/embed.mjs
+  cp test/v2/{check,run,files}.mjs "$tmp/"
+fi
 cd "$tmp"
 echo '{"private":true}' > package.json
-npm install --offline --ignore-scripts --no-audit --no-fund ./*.tgz
+npm install --ignore-scripts --no-audit --no-fund ./*.tgz
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import * as sdk from '@queria-io/fdl'
 
 const dir = 'node_modules/@queria-io/fdl'
 const pkg = JSON.parse(readFileSync(dir + '/package.json', 'utf8'))
 assert.deepEqual(Object.keys(pkg.exports), ['.'])
-assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError', 'FdlError', 'resolve', 'versions'])
-for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies'])
-  assert.deepEqual(Object.keys(pkg[key] ?? {}), [])
-assert.deepEqual(readdirSync(dir + '/src').sort(), ['index.ts', 'repo.ts'])
-assert.deepEqual(readdirSync(dir + '/dist').filter(f => f.endsWith('.js')).sort(), ['index.js','repo.js'])
+if (existsSync('run.mjs')) {
+  assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError','FdlError','connect','connectCatalog','resolve','versions'])
+  await import('./run.mjs')
+} else {
+  assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError', 'FdlError', 'resolve', 'versions'])
+  for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies'])
+    assert.deepEqual(Object.keys(pkg[key] ?? {}), [])
+  assert.deepEqual(readdirSync(dir + '/src').sort(), ['index.ts', 'repo.ts'])
+  assert.deepEqual(readdirSync(dir + '/dist').filter(f => f.endsWith('.js')).sort(), ['index.js','repo.js'])
+}
 await assert.rejects(import('@queria-io/fdl/sql'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 JS

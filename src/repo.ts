@@ -24,7 +24,7 @@ export type Manifest = {
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type RequestOptions = {
-  /** Used only for the version list and package description. */
+  /** Handles package requests and, when connected, catalog and data reads. */
   fetch?: Fetch;
 
   /** Bearer token for this dataset, without the Bearer prefix. */
@@ -106,7 +106,7 @@ type Listed = {
   "fdl:withdrawn"?: string;
 };
 
-const COMMIT = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const COMMIT = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function parts(text: string): number[] | undefined {
   const fields = text.split(".");
@@ -204,8 +204,7 @@ function isManifest(body: Record<string, unknown>, commit: string): body is Mani
   return (
     body["fdl:commit"] === commit &&
     typeof body.$schema === "string" &&
-    (body.$schema.endsWith("/schemas/v2/manifest.json") ||
-      body.$schema.endsWith("/profiles/2/datapackage.json")) &&
+    body.$schema.endsWith("/schemas/v2/manifest.json") &&
     (body.id === undefined || typeof body.id === "string") &&
     typeof body.name === "string" &&
     typeof body.created === "string" &&
@@ -265,9 +264,8 @@ function dependencies(manifest: Manifest) {
   return entries;
 }
 
-function manifestPath(commit: string, entry?: Listed) {
-  const legacy = "commits/" + commit + ".json";
-  return entry?.path === legacy ? legacy : "datapackage-" + commit + ".json";
+function manifestPath(commit: string) {
+  return "datapackage-" + commit + ".json";
 }
 
 async function versionList(
@@ -281,7 +279,7 @@ async function versionList(
   const body: unknown = await response.json();
   if (!isRecord(body) || !Array.isArray(body.resources) || !body.resources.every(isListed))
     throw new FdlError("invalid version list");
-  const id = body.id ?? body["fdl:id"];
+  const id = body.id;
   if (id !== undefined && typeof id !== "string") throw new FdlError("invalid dataset ID");
   return { id, list: body.resources };
 }
@@ -297,7 +295,7 @@ export async function versions(url: string, options: RequestOptions = {}): Promi
     expired: entry["fdl:expired"] !== undefined,
     withdrawn: entry["fdl:withdrawn"] !== undefined,
     hash: entry.hash,
-    manifestUrl: root + manifestPath(entry["fdl:commit"], entry),
+    manifestUrl: root + manifestPath(entry["fdl:commit"]),
   }));
 }
 
@@ -321,15 +319,10 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
   if (entry?.["fdl:expired"] !== undefined)
     throw new ExpiredError("version expired at " + entry["fdl:expired"]);
   const commit = entry?.["fdl:commit"] ?? version;
-  let path = manifestPath(commit, entry);
+  const key = manifestPath(commit);
   async function loadManifest(): Promise<Manifest> {
     if (entry && !entry.hash) throw new FdlError("missing published manifest hash");
-    let key = path;
-    let response = await request(root + key, authInit(token));
-    if (response.status === 404) {
-      key = key.startsWith("commits/") ? manifestPath(commit) : "commits/" + commit + ".json";
-      response = await request(root + key, authInit(token));
-    }
+    const response = await request(root + key, authInit(token));
     if (!response.ok) throw new FdlError("HTTP " + response.status + " reading " + key);
     const bytes = await response.arrayBuffer();
     if (entry?.hash) await verify(bytes, entry.hash);
@@ -340,10 +333,9 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
     if (body["fdl:expired"] !== undefined)
       throw new ExpiredError("commit expired: " + String(body["fdl:expired"]));
     if (!isManifest(body, commit)) throw new FdlError("invalid manifest for " + commit);
-    const manifestId = body.id ?? body["fdl:id"];
+    const manifestId = body.id;
     if (id !== undefined && manifestId !== undefined && manifestId !== id)
       throw new FdlError("dataset ID mismatch");
-    path = key;
     return body;
   }
   // Only the description can confirm that an unpublished commit exists and is live.
@@ -358,9 +350,7 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
   return {
     id: id ?? unpublished?.id,
     hash: entry?.hash,
-    get manifestUrl() {
-      return root + path;
-    },
+    manifestUrl: root + key,
     version: entry?.["fdl:version"],
     commit,
     catalogUrl: catalogUrl(root, commit),

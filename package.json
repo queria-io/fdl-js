@@ -1,7 +1,7 @@
 {
   "name": "@queria-io/fdl",
   "version": "0.36.0",
-  "description": "Resolve FDL package versions and pinned dependencies to Iceberg REST catalog URLs",
+  "description": "Query versioned FDL datasets with SQL over pinned Iceberg REST catalogs",
   "keywords": [
     "data-package",
     "fdl",
@@ -36,18 +36,22 @@
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt .",
-    "test:sql": "vitest run experiments/sql/test",
-    "test:sdk": "vitest run --dir test"
+    "test:sql": "vitest run test/sql.test.ts test/result.test.ts test/transport.test.ts experiments/sql/test",
+    "test:sdk": "vitest run --dir test",
+    "test:worker": "wrangler dev --config test/v2/wrangler.jsonc",
+    "test:v2": "pnpm build && node test/v2/embed.mjs && node test/v2/run.mjs"
+  },
+  "dependencies": {
+    "hyparquet": "1.35.4",
+    "hyparquet-compressors": "1.1.6",
+    "icebird": "0.10.10",
+    "squirreling": "0.17.17"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
     "@types/node": "^22.0.0",
-    "hyparquet": "1.35.4",
-    "hyparquet-compressors": "1.1.6",
-    "icebird": "0.10.10",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",
-    "squirreling": "0.17.17",
     "typescript": "^5.7.4",
     "vite": "^8.4.6",
     "vitest": "^4.1.0"

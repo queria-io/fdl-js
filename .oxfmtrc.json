@@ -1,4 +1,10 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["*.md", "test/fixture/rest-repo/**", "test/fixture/precise/**"]
+  "ignorePatterns": [
+    "*.md",
+    "test/v2/fixture/**",
+    "test/v2/files.mjs",
+    "test/fixture/rest-repo/**",
+    "test/fixture/precise/**"
+  ]
 }

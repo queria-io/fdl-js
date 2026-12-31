@@ -1,4 +1,4 @@
-import { datasetRoot, FdlError, type ResolveOptions } from "../../../src/repo.js";
+import { datasetRoot, FdlError, type ResolveOptions } from "./repo.js";
 
 // Manifest references must not carry credentials to a different dataset.
 function scoped(path: string, base: string) {
@@ -18,7 +18,7 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
   async function request(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     if (token) headers.set("Authorization", "Bearer " + token);
-    return send(scoped(path, base), { ...init, headers, redirect: "error" });
+    return send(scoped(path, base), { ...init, headers, redirect: "manual" });
   }
 
   async function reader(path: string, length?: number) {

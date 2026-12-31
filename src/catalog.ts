@@ -1,0 +1,69 @@
+import { type restCatalogLoadTable } from "icebird";
+import { parseIcebergJson } from "icebird/src/json.js";
+import { FdlError } from "./repo.js";
+import type { transport } from "./transport.js";
+
+export type Metadata = Awaited<ReturnType<typeof restCatalogLoadTable>>["metadata"];
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Icebird 0.10's REST client uses global fetch. Use the same transport for
+// catalog JSON and objects, retaining Icebird's lossless snapshot ID parser.
+export async function catalogAt(
+  url: string,
+  { request }: ReturnType<typeof transport>,
+  configSignal?: AbortSignal,
+) {
+  const base = url + "/v1/";
+  async function get(path: string, signal?: AbortSignal) {
+    const response = await request(base + path, { signal });
+    if (!response.ok)
+      throw new FdlError("Iceberg REST HTTP " + response.status + " reading " + path);
+    const body: unknown = parseIcebergJson(await response.text());
+    if (!record(body)) throw new FdlError("Invalid Iceberg REST response");
+    return body;
+  }
+  const { defaults = {}, overrides = {} } = await get("config", configSignal);
+  if (!record(defaults) || !record(overrides)) throw new FdlError("Invalid catalog configuration");
+  const prefix = overrides.prefix ?? defaults.prefix ?? "";
+  if (
+    typeof prefix !== "string" ||
+    (prefix && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))
+  )
+    throw new FdlError("Invalid catalog prefix");
+  return async (ref: string, signal?: AbortSignal) => {
+    const names = ref.split(".");
+    const table = names.pop();
+    if (!table || [...names, table].some((name) => !name || /[\\/?#]/.test(name)))
+      throw new FdlError("Invalid table name");
+    const ns = names.map(encodeURIComponent).join("%1F") || "main";
+    const body = await get(
+      (prefix ? prefix + "/" : "") + "namespaces/" + ns + "/tables/" + encodeURIComponent(table),
+      signal,
+    );
+    const metadata = body.metadata;
+    if (!isTable(metadata)) throw new FdlError("Invalid Iceberg metadata for " + ref);
+    const expected =
+      url.slice(0, url.lastIndexOf("/rest/")) + "/catalog/" + url.split("/").at(-1) + "/";
+    if (!new URL(metadata.location).href.startsWith(expected))
+      throw new FdlError("Iceberg table outside pinned commit");
+    return metadata;
+  };
+}
+
+function isTable(m: unknown): m is Metadata {
+  return (
+    record(m) &&
+    (m["format-version"] === 2 || m["format-version"] === 3) &&
+    typeof m.location === "string" &&
+    Number.isInteger(m["current-schema-id"]) &&
+    Array.isArray(m.schemas) &&
+    m.schemas.some(
+      (s) => record(s) && s["schema-id"] === m["current-schema-id"] && Array.isArray(s.fields),
+    ) &&
+    Array.isArray(m["partition-specs"]) &&
+    Array.isArray(m.snapshots)
+  );
+}

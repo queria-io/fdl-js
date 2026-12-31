@@ -1,16 +1,24 @@
-name: Release
-
-# Every push to main is checked, and released when its commits call for a
-# release (queria-io/workflows/npm-release): semantic-release tags it
-# v<version>, makes a GitHub release, and stages that version on npm. A staged
-# version goes live only after a maintainer approves it on npmjs.com (or with
-# `npm stage approve`) with 2FA. npm authorizes this workflow by trusted
-# publishing (OIDC), so no token is stored here.
+name: Stage npm release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Base version (X.Y.Z, without a prerelease suffix)"
+        type: string
+        required: true
+      channel:
+        description: "npm tag"
+        type: choice
+        required: true
+        default: next
+        options:
+          - next
+          - latest
+      commit:
+        description: "Optional full commit SHA from main history (blank uses main)"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -20,18 +28,90 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # tags and GitHub releases
-      issues: write
-      pull-requests: write
-      id-token: write # npm trusted publishing
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: queria-io/workflows/npm-release@main
+          persist-credentials: false
+      - name: Select a commit reachable from the dispatch SHA
+        env:
+          SOURCE_SHA: ${{ inputs.commit || github.sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git cat-file -t "$SOURCE_SHA")" = commit
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          git worktree add --detach candidate "$SOURCE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "Source: $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v4
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          check: true
+          package_json_file: candidate/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: candidate/pnpm-lock.yaml
+      - run: node --test .github/scripts/check-release.mjs
+      - name: Compute version from published releases
+        id: package
+        working-directory: candidate
+        env:
+          BASE_VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          npm view @queria-io/fdl versions --json --prefer-online > "$RUNNER_TEMP/versions.json"
+          version=$(node ../.github/scripts/release.mjs "$RUNNER_TEMP/versions.json")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Package: @queria-io/fdl@$version ($CHANNEL)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and test the selected source
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm check
+          pnpm typecheck
+          pnpm test
+          pnpm build
+          pnpm pack --pack-destination "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/queria-io-fdl-$VERSION.tgz" "$RUNNER_TEMP/package.tgz"
+          bash ../test/pack.sh "$RUNNER_TEMP/package.tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package.tgz
+          if-no-files-found: error
+          retention-days: 1
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+
+  stage:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - name: Verify and stage the tested tarball
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          tar -xOf package.tgz package/package.json > manifest.json
+          node --input-type=commonjs <<'NODE'
+          const { name, version, publishConfig } = require('./manifest.json')
+          const { VERSION, CHANNEL } = process.env
+          if (name !== '@queria-io/fdl' || !VERSION || version !== VERSION ||
+              publishConfig?.tag !== CHANNEL || publishConfig.access !== 'public') {
+            throw new Error('Unexpected package, version, tag or access')
+          }
+          NODE
+          npx --yes npm@12.2.2 stage publish ./package.tgz --access public --tag "$CHANNEL"

@@ -1,0 +1,24 @@
+# FDL JS package reader
+
+[日本語](package-reader.ja.md) · [Usage](../README.md)
+
+## Decision
+
+An application can open several tables at the same dataset version, even if the publisher releases a new version between reads. FDL JS resolves the package once and gives the application a pinned Iceberg REST catalog URL. A caller who already has that URL can use an Iceberg client directly.
+
+The [FDL CLI](https://github.com/queria-io/fdl) creates commits, locks inputs, publishes releases and manages retention. FDL JS provides a read-only package resolver (`resolve()`) and adds SQL to the same resolved package with `connect()`.
+
+## What a reader can rely on
+
+1. Resolve a dataset root and a release selector once. Exclude unavailable releases. An explicit unavailable version must fail. Return the selected version, commit and `<root>/rest/<commit>`. A dataset commit groups tables that can each have their own snapshot ID. Resolve again to follow updates.
+2. An Iceberg client uses that same catalog for every table. It gets field IDs, physical types, files, statistics and deletes from Iceberg. If the catalog is missing or inconsistent, report the failure. Reading raw Parquet paths could expose deleted rows. A missing table must remain distinguishable from an empty table.
+3. Load the pinned description on demand for documentation, constraints, provenance and dependencies. FDL reuses useful Data Package properties without claiming full Data Package 2.0 compliance. Table descriptions omit both `path` and `fdl:files`. Document paths still identify document content. Keep the catalog URL on the resolved dataset. Repeating it in each table would give readers several places to look for the same endpoint.
+4. Read direct dependencies at the commits recorded by the publisher. Keep their identities, versions, URLs and declared hashes available. Listing the pins neither contacts upstream hosts nor proves integrity. Following a dependency requires a separate trust decision and credentials for its root. Never embed tokens in catalog URLs or forward package credentials to another root.
+
+## SQL execution
+
+A listed version requires only the release list and REST configuration to connect. To skip the release list, pass the trusted pinned URL to `connectCatalog()`. This bypasses release status checks. Only a fetched `datapackage-<commit>.json` with a published digest is hash-verified. There is no legacy path retry.
+
+Squirreling parses SQL and identifies tables. The SDK loads their REST metadata concurrently, checks the pinned catalog location and shares an Avro cache per connection. Icebird supplies the table sources to Squirreling. For exact decimal and timestamp comparisons the SDK uses Iceberg manifests and deletion information with Hyparquet to preserve integer values before conversion. This path lacks predicate pruning. Unsupported arithmetic and aggregates on exact columns fail. Timestamp projection into Date loses sub-millisecond precision.
+
+[Runtime checks](../test/v2/README.md) cover two releases, a join, deletes and an empty schema-bearing table. Multiple independent catalogs remain experimental.

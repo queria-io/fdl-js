@@ -1,141 +1,100 @@
 # @queria-io/fdl
 
-Read datasets published with [FDL](https://github.com/queria-io/fdl) v2 from JavaScript, without a query engine: find a version, list the data files of its tables from the commit manifest, and read the Parquet files by range with [hyparquet](https://github.com/hyparam/hyparquet). It runs in Cloudflare Workers, browsers and Node, and never writes.
+Run read-only SQL over a version of an [FDL](https://github.com/queria-io/fdl) package. Icebird reads Iceberg tables and Squirreling executes SQL in JavaScript. The SDK does not require a database server or DuckDB-Wasm.
 
-The version of this package to install depends on the FDL that published the dataset. Look at the file at the dataset's root:
+## Query a snapshot
 
-| Dataset | File at the root | Install |
-| --- | --- | --- |
-| FDL v2 | `datapackage.json` | `@queria-io/fdl` |
-| FDL v1 (`fdl-cli` 0.x) | `fdl.json` | `@queria-io/fdl@0.32` |
-
-With a dataset of FDL v1, this version throws an `FdlError` that says so.
-
-## Install
-
-```bash
-npm install @queria-io/fdl
-```
-
-It is an ES module with type definitions, for Node 20 or later and any bundler.
-
-## Use
+Replace the illustrative URL with an FDL v2 package root. The [runnable example](test/v2/README.md) supplies the same tables locally.
 
 ```ts
-import { httpStore, open, readTable } from "@queria-io/fdl";
+import { connect, connectCatalog } from "@queria-io/fdl";
 
-const store = httpStore("https://data.example.org/towns/");
-const version = await open(store);
-const rows = await readTable(store, version, "main.town", {
-  where: ["local_government_code", "131016"],
-  columns: ["name"],
+const db = await connect("https://example.org/lake/", { version: "1.0.0" });
+const result = await db.query(`
+  SELECT s.region, SUM(t.amount) AS total, COUNT(*) AS orders
+  FROM "main.sales" t JOIN "main.shops" s ON t.shop_id = s.id
+  WHERE t.amount >= 10
+  GROUP BY s.region ORDER BY total DESC LIMIT 2
+`);
+console.log(db.version, db.commit, await result.toArray());
+
+// Save db.catalogUrl to reopen this snapshot without checking the release list.
+const pinned = await connectCatalog(db.catalogUrl);
+console.log(await (await pinned.query('SELECT n FROM "main.blank"')).toArray());
+```
+
+Quote each schema and table together. All tables use one commit. A connection opened without a version stays on its original release when a newer release appears. Reconnect to refresh. Direct catalog access requires a trusted FDL URL ending in `/rest/<commit>` and skips release status and package hash checks.
+
+Consume a result once with `toArray()`, `toColumns()` or `for await (const batch of result.batches())`. SQL support follows Squirreling. Exact comparisons use integer decimals and epoch microseconds. Projected decimals are fixed-point strings and projected timestamps are JavaScript Dates with millisecond precision. Unsupported operations on exact columns, including SUM and AVG, throw. Integer columns may return bigint.
+
+For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
+
+## Resolve a package
+
+Install with `npm install @queria-io/fdl`. Version 0.36.0 removes the low-level readers from 0.35.0. Applications that still use them should pin `npm install --save-exact @queria-io/fdl@0.35.0` before updating dependencies.
+
+```ts
+import { resolve, versions } from "@queria-io/fdl";
+
+const url = "https://example.org/lake/";
+const dataset = await resolve(url, {
+  version: "^1.0",
 });
+console.log(dataset.version, dataset.commit, dataset.catalogUrl);
+
+const metadata = await dataset.describe();
+console.log(metadata.name, metadata.resources);
+
+// Only request the full release history when needed.
+console.log(await versions(url));
 ```
 
-`readTable` reads a table across all its data files. Without `where` it reads every row, and without `columns` every column. A column that the table lacks is left out, so a program can ask for one that a later version adds, but `readTable` throws when the table has none of the columns. The column in `where` is always returned. `rowCount(version, "main.town")` and `tableNames(version)` read nothing more than the manifest that `open` read.
+Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Select a numeric release (`1.4.2`), a UUIDv7 commit, or a range. Supported ranges include `*`, `^1.4`, `~1.4`, `=1.4.2` and comparisons joined by commas or spaces (`>=1.4.0, <2`). The highest available matching version wins. For example, `^0.3.1` stops before 0.4.0. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
 
-## Versions
+Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions use `datapackage-<commit>.json`.
 
-`open` and `follow` take the version to read:
+For a listed release, the SDK checks the SHA-256 of the description bytes against the release entry before parsing JSON. A missing digest or mismatch prevents reading the description. This requires Web Crypto (HTTPS or localhost in browsers). Use a trusted source for the release list. An unlisted commit has no reference hash, so the SDK checks its metadata and exposes `hash` as undefined. The SDK never downloads data files for verification.
 
-| Version | Reads |
-| --- | --- |
-| `"latest"` (default) | The highest version number |
-| `"^2"`, `"^2.1"` | The highest version compatible with it: the same major number, and not lower |
-| `"2.1.0"` | That version |
-| A commit ID | That commit, which may be pushed and not published |
-
-FDL raises the major number when a table or column is removed or a type changes, so a program that follows `"^2"` does not break when 3.0.0 is published.
-
-A `Version` has its `number`, `commit`, `created` and `manifest` (the commit manifest as it is, with the descriptions of tables and columns). The manifests of FDL 2.0 (`datapackage-<ID>.json`) and of the previews before it (`commits/<ID>.json`) are both read, also side by side in one dataset. The functions here take either, but the names of some properties differ between the two. When the data of a version was deleted (the version list marks it expired or withdrawn), `open` throws `ExpiredError`. A range leaves such versions out while another one matches.
-
-## Following a version
-
-`follow(store, load, version)` is for a long-running reader. It keeps what `load` makes from a version, such as open files or loaded rows, and answers every call at once with what it holds:
+## Direct dependencies
 
 ```ts
-const towns = follow(store, (version) => readTable(store, version, "main.town"), "^2");
-
-// in fetch
-const { version, value } = await towns((p) => ctx.waitUntil(p.catch(console.error)));
+const upstream = await dataset.dependencies();
+for (const dependency of Object.values(upstream)) {
+  if (dependency) console.log(dependency.name, dependency.version, dependency.catalogUrl);
+}
 ```
 
-At most once a minute, a call also reads the version list again and passes that work to `waitUntil`. A new version is loaded there, and replaces the held one only when `load` has finished. When the read or `load` fails, the held version stays and the promise rejects. Without `waitUntil`, the first version is kept. A version number or a commit ID is loaded only once.
+Entries are keyed by their local names in the published manifest's `fdl:dependencies`. Each exposes the dataset ID, root URL, version, commit and declared hash. HTTP(S) pins include a candidate catalog URL. Local `file://` pins have no catalog URL and the SDK never opens local files. A package without data dependencies returns an empty object. External identifier definitions stay in the description.
 
-When that read finds that the held version was withdrawn or expired and no other takes its place, the next call throws `ExpiredError` with the reason.
+The publisher has already locked these versions. The SDK reads the pins without fetching upstream packages, verifying their hashes or checking their current availability. To follow another level, validate the upstream HTTP(S) URL and call `resolve(dependency.url, { version: dependency.commit })` with that host's credentials.
 
-## Reading files
+## Read a table with an Iceberg client
 
-`readTable` opens the files each time. To keep them open, list them with `tableFiles` (it throws when the manifest does not list the files of the table) and open them with `openParquet`:
+For example, install Icebird separately and pass the public catalog URL to it.
 
 ```ts
-import { openParquet, readRows, readWhere, tableFiles } from "@queria-io/fdl";
+import { restCatalogConnect, restCatalogLoadTable } from "icebird";
 
-const [file] = tableFiles(version, "main.town") ?? [];
-const parquet = await openParquet(store, file);
-await readRows(parquet, { rowStart: 0, rowEnd: 100, columns: ["name"] });
-await readWhere(parquet, "local_government_code", "131016", ["name"]);
+const catalog = await restCatalogConnect({ url: dataset.catalogUrl });
+const table = await restCatalogLoadTable(catalog, { namespace: "real_estate", table: "land_prices" });
+console.log(table.metadata.location);
 ```
 
-`readWhere` reads only the row groups whose min/max can hold the value, so it reads little from files sorted by that column. Besides a value, it takes a condition, as `where` of `readTable` does:
+## Migration and development
 
-```ts
-await readWhere(parquet, "local_government_code", { in: ["131016", "131024"] });
-await readWhere(parquet, "population", { gte: 1000, lt: 5000 }); // >=, >, <=, < and BETWEEN
-await readWhere(parquet, "address", { prefix: "東京都千代田区" }); // LIKE '東京都千代田区%'
-```
+Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [multiple-catalog experiment](experiments/sql/README.md) remains separate.
 
-Strings compare in code point order, as Parquet's statistics do, and null matches nothing. For a value or `in`, when min/max leaves more than one row group, `readWhere` also reads the columns' bloom filters and leaves out the row groups whose filter holds none of the values. `rowRangesFor(parquet.metadata, column, condition)` gives the row ranges that min/max leaves.
+Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm test:v2` and `bash test/pack.sh`. The last command installs a packed copy in a temporary directory.
 
-With `where`, `readTable` does not open the files whose least and greatest value in the manifest cannot match. `filesFor(files, column, condition)` leaves the same files out of the list that `tableFiles` gives. It compares strings, integers, floating-point numbers, dates and timestamps, and keeps a file when the manifest gives no bounds for the column or the column has another type, such as decimal.
+## Staging a release
 
-Rows are read as Iceberg readers return them. Deleted rows are left out. Columns are found by the ID the manifest gives them, which is the Parquet `field_id`, so a renamed column is read under its new name, a dropped one is left out, and one added after a file was written is null in that file's rows. Fields inside a `struct`, `list` or `map` are found the same way. Values are typed as hyparquet returns them, except that a `long` column is always a `bigint`.
+Run `Stage npm release` manually from `main`. Enter the base version as `X.Y.Z` without a suffix. Leave the commit blank to use the main commit at dispatch, or supply a full lowercase commit SHA from its history. The selected source must pass the current package export checks.
 
-For exact decimals, pass `decimalAsString: true` to `readRows`. It returns each Parquet DECIMAL as a string with the scale stored in the file, including decimals inside structs, lists and maps. For example, `90071992547409.93` stays `"90071992547409.93"` without passing through a JavaScript number. Nulls stay null. Other reads of the same file keep the default types.
+| Channel | Example base | Version staged |
+| --- | --- | --- |
+| `next` (default) | `0.37.0` | `0.37.0-next.0`, then `0.37.0-next.1` after publication |
+| `latest` (explicit) | `0.37.0` | `0.37.0` |
 
-```ts
-await readRows(parquet, { columns: ["amount"], decimalAsString: true });
-```
+The base must exceed all published stable versions. Each preview uses one more than the largest published `next.N` for that base. Pending approvals are absent from the published history. Finish or discard a pending stage before requesting another preview of the same base.
 
-## Stores
-
-A store is where the dataset's root is. Keys are paths under it (`datapackage.json`, `datapackage-<ID>.json`, `tables/...`).
-
-| Store | Reads from |
-| --- | --- |
-| `httpStore(root, { fetch, headers })` | A URL, with `Range` requests |
-| `r2Store(bucket, prefix)` | An R2 binding in Workers |
-| `fileStore(dir)` from `@queria-io/fdl/node` | A local folder |
-
-Each retries a failed request once. A store is three functions (`text`, `size`, `range`), so another one is a few lines. `isImmutable(key)` tells a caching store which objects it can keep for good: all but the version list and what describes one version (`datapackage-<ID>.json`, `commits/`, `catalog/`, `rest/`). Those may be replaced or deleted along with the data of a version, so keep them for a minute at most, or readers get a 404 for the deleted data instead of `ExpiredError`.
-
-## Caching footers
-
-Data files never change, so their footers can be kept forever: pass `{ cache: cacheApiFooterCache(caches.default) }` (Workers) or `memoryFooterCache()` to `openParquet` or `readTable`. Entries are filed under the store's `id` (`httpStore`, `r2Store` and `fileStore` set one), so one cache can serve several datasets. Give a store of your own an `id` before it shares a cache.
-
-## Attaching in DuckDB
-
-`attachSql` from `@queria-io/fdl/duckdb` gives the statement that reads one version in DuckDB 2 or later, through the static Iceberg REST catalog that FDL writes on object storage. It does not run DuckDB: run the statement wherever yours is (WASM, Node, a server).
-
-```ts
-import { attachSql } from "@queria-io/fdl/duckdb";
-
-const url = "https://data.example.org/towns/";
-await conn.query("INSTALL iceberg; LOAD iceberg");
-await conn.query(attachSql("towns", url, await open(httpStore(url), "^2")));
-await conn.query("SELECT * FROM towns.main.town");
-```
-
-## Develop
-
-```bash
-pnpm install
-pnpm test
-pnpm typecheck
-pnpm check
-pnpm build       # dist/
-```
-
-Releases are made from the commit messages ([Conventional Commits](https://www.conventionalcommits.org/)). Each push to `main` runs the Release workflow: when the commits since the last tag include a `fix:` it publishes a patch version, a `feat:` a minor one, and a breaking change (`!` after the type, or a `BREAKING CHANGE:` footer) a minor one. It publishes to npm, tags the commit `v<version>` and makes a GitHub release. `docs:`, `chore:`, `test:` and the like release nothing.
-
-`test/fixture/repo` is a small dataset made by the `fdl` command (v2) and DuckDB: `FDL=fdl PYTHON=python test/make-fixture.sh` remakes it.
+The workflow sets the version and tag in a temporary checkout, tests the packed SDK and stages that same tarball. No version bump commit is required. Check the source SHA, version and channel in the run summary before approving each publication separately on npm. Install a published preview with `npm install @queria-io/fdl@next`.

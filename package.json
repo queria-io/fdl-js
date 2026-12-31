@@ -1,13 +1,11 @@
 {
   "name": "@queria-io/fdl",
-  "version": "0.0.0-semantic-release",
-  "description": "Read datasets published with FDL, without a query engine: find a version, list its files and read Parquet by range",
+  "version": "0.36.0",
+  "description": "Query versioned FDL datasets with SQL over pinned Iceberg REST catalogs",
   "keywords": [
-    "cloudflare-workers",
+    "data-package",
     "fdl",
-    "hyparquet",
-    "iceberg",
-    "parquet"
+    "iceberg"
   ],
   "homepage": "https://github.com/queria-io/fdl-js#readme",
   "license": "MIT",
@@ -25,18 +23,11 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./duckdb": {
-      "types": "./dist/duckdb.d.ts",
-      "default": "./dist/duckdb.js"
-    },
-    "./node": {
-      "types": "./dist/node.d.ts",
-      "default": "./dist/node.js"
     }
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "latest"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -44,11 +35,17 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
-    "fix": "oxlint --fix && oxfmt ."
+    "fix": "oxlint --fix && oxfmt .",
+    "test:sql": "vitest run test/sql.test.ts test/result.test.ts test/transport.test.ts experiments/sql/test",
+    "test:sdk": "vitest run --dir test",
+    "test:worker": "wrangler dev --config test/v2/wrangler.jsonc",
+    "test:v2": "pnpm build && node test/v2/embed.mjs && node test/v2/run.mjs"
   },
   "dependencies": {
-    "fzstd": "^0.1.1",
-    "hyparquet": "~1.32.0"
+    "hyparquet": "1.35.4",
+    "hyparquet-compressors": "1.1.6",
+    "icebird": "0.10.10",
+    "squirreling": "0.17.17"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
@@ -58,45 +55,6 @@
     "typescript": "^5.7.4",
     "vite": "^8.4.6",
     "vitest": "^4.1.0"
-  },
-  "release": {
-    "branches": [
-      "main"
-    ],
-    "plugins": [
-      [
-        "@semantic-release/commit-analyzer",
-        {
-          "preset": "conventionalcommits",
-          "releaseRules": [
-            {
-              "breaking": true,
-              "release": "minor"
-            }
-          ]
-        }
-      ],
-      [
-        "@semantic-release/release-notes-generator",
-        {
-          "preset": "conventionalcommits"
-        }
-      ],
-      [
-        "@semantic-release/npm",
-        {
-          "npmPublish": false
-        }
-      ],
-      [
-        "@semantic-release/github",
-        {
-          "successComment": false,
-          "failComment": false,
-          "releasedLabels": false
-        }
-      ]
-    ]
   },
   "engines": {
     "node": ">=20"

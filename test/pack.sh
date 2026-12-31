@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Install the tarball away from this checkout so dev dependencies cannot mask a missing import.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [[ $# -eq 1 ]]; then
+  cp "$1" "$tmp/package.tgz"
+else
+  pnpm pack --pack-destination "$tmp"
+fi
+# A historical resolver-only tarball can still be selected by the release workflow.
+if [[ $# -eq 0 ]] || tar -tzf "$tmp"/*.tgz | grep -x 'package/dist/sql.js' > /dev/null; then
+  node test/v2/embed.mjs
+  cp test/v2/{check,run,files}.mjs "$tmp/"
+fi
+cd "$tmp"
+echo '{"private":true}' > package.json
+npm install --ignore-scripts --no-audit --no-fund ./*.tgz
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import * as sdk from '@queria-io/fdl'
+
+const dir = 'node_modules/@queria-io/fdl'
+const pkg = JSON.parse(readFileSync(dir + '/package.json', 'utf8'))
+assert.deepEqual(Object.keys(pkg.exports), ['.'])
+if (existsSync('run.mjs')) {
+  assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError','FdlError','connect','connectCatalog','resolve','versions'])
+  await import('./run.mjs')
+} else {
+  assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError', 'FdlError', 'resolve', 'versions'])
+  for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies'])
+    assert.deepEqual(Object.keys(pkg[key] ?? {}), [])
+  assert.deepEqual(readdirSync(dir + '/src').sort(), ['index.ts', 'repo.ts'])
+  assert.deepEqual(readdirSync(dir + '/dist').filter(f => f.endsWith('.js')).sort(), ['index.js','repo.js'])
+}
+await assert.rejects(import('@queria-io/fdl/sql'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
+JS

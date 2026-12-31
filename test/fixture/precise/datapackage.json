@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/catalog.json",
+  "profile": "data-package-catalog",
+  "id": "01a2c99b-0ac3-764d-9f2b-71ce3cf4ee91",
+  "name": "lake",
+  "resources": [
+    {
+      "name": "1.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2c99b-136b-722c-8a55-700784dbf003.json",
+      "hash": "sha256:64df94e4b4f31665da2be3acc00b2864363615f31ed4651a0eac0f9e95964098",
+      "fdl:version": "1.0.0",
+      "fdl:commit": "01a2c99b-136b-722c-8a55-700784dbf003",
+      "fdl:catalog": "catalog/01a2c99b-136b-722c-8a55-700784dbf003/",
+      "fdl:published": "2026-12-31T00:58:35Z",
+      "created": "2026-12-31T00:58:33Z",
+      "fdl:author": {
+        "name": "test"
+      },
+      "fdl:message": "first"
+    }
+  ]
+}

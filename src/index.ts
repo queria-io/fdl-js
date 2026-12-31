@@ -1,18 +1,15 @@
-export * from "./store.js";
 export {
-  type Column,
-  type DataFile,
-  ExpiredError,
-  FdlError,
-  type Field,
-  type FileEntry,
+  resolve,
+  versions,
+  type Release,
+  type RequestOptions,
+  type ResolveOptions,
+  type Fetch,
+  type Dataset,
+  type Dependency,
   type Manifest,
-  open,
   type Resource,
-  tableFiles,
-  tableNames,
-  type Version,
+  FdlError,
+  ExpiredError,
 } from "./repo.js";
-export * from "./parquet.js";
-export * from "./table.js";
-export * from "./follow.js";
+export { connect, connectCatalog, type SqlResult, type ColumnData, type Columns } from "./sql.js";

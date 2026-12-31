@@ -1,6 +1,8 @@
 name: Stage npm release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -28,8 +30,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/test.yml
+
+  # The shared action uses Conventional Commits, creates a tag and GitHub
+  # release, then stages latest for a maintainer to approve on npm.
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the last published version has a release tag
+        run: |
+          version=$(npm view @queria-io/fdl dist-tags.latest --prefer-online)
+          git merge-base --is-ancestor "refs/tags/v$version" HEAD
+      - uses: queria-io/workflows/npm-release@main
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          check: true
+
+  # Manual staging supports next and selected commits from main history.
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

@@ -249,6 +249,30 @@ it("returns the same exact columns and dates through both vector outputs", async
   expect(keys.some((k) => k.endsWith(".puffin"))).toBe(true);
   expect(keys.filter((k) => k.endsWith(".json"))).toEqual(["datapackage.json"]);
 });
+it("lists a timestamp without the exact path, also across a join", async () => {
+  const stamps = fixture.map(({ id, stamp }) => ({ id, stamp }));
+  const shown = (rows: Record<string, unknown>[]) =>
+    rows.map((r) => ({
+      id: Number(r["id"]),
+      stamp: r["stamp"] instanceof Date ? r["stamp"].getTime() : r["stamp"],
+    }));
+  expect(shown(await select('SELECT id, stamp FROM "main.precise" ORDER BY id'))).toEqual(stamps);
+  expect(
+    shown(
+      await select(
+        'SELECT p.id, p.stamp FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id ORDER BY p.id',
+      ),
+    ),
+  ).toEqual(stamps);
+});
+it.each([
+  'SELECT p.id FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id WHERE p.stamp IS NULL',
+  'SELECT p.stamp AS s FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id ORDER BY s',
+  'SELECT DISTINCT p.stamp FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id',
+  'SELECT p.id, p.amount FROM "main.precise" p JOIN "main.precise" q ON p.id = q.id',
+])("still needs the exact path for a timestamp that is used: %s", async (sql) => {
+  await expect(select(sql)).rejects.toThrow(/single SELECT/);
+});
 it("groups distinct microseconds before projecting results", async () => {
   expect(
     await select('SELECT count(*) AS n FROM "main.precise" WHERE id IN (3,4) GROUP BY stamp'),

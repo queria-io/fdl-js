@@ -214,7 +214,28 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
       visit(child);
     }
   }
-  visit(statement);
+  // A column that the outermost SELECT only lists is not compared, grouped or sorted. A timestamp
+  // read that way is the same Date on either path, so it does not need the exact one.
+  const listed = new Map<string, string>();
+  const plain =
+    isNode(statement) && statement.type === "select" && !statement.distinct ? statement : undefined;
+  const items = plain && Array.isArray(plain.columns) ? plain.columns : [];
+  const only = (item: unknown) =>
+    isNode(item) && item.type === "derived" && isNode(item.expr) && item.expr.type === "identifier"
+      ? { name: String(item.expr.name).toLowerCase(), alias: item.alias }
+      : undefined;
+  for (const item of items) {
+    const shown = only(item);
+    if (shown) listed.set(shown.name, String(shown.alias ?? shown.name).toLowerCase());
+    else visit(item);
+  }
+  if (plain) {
+    for (const [key, child] of Object.entries(plain)) if (key !== "columns") visit(child);
+  } else visit(statement);
+  const compared = (name: string) => {
+    const alias = listed.get(name);
+    return names.has(name) || (alias !== undefined && alias !== name && names.has(alias));
+  };
 
   const kinds = new Map<string, Exact>();
   for (const metadata of tables) {
@@ -222,12 +243,14 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
     if (!schema) throw new FdlError("Missing current schema");
     for (const field of schema.fields) {
       const key = field.name.toLowerCase();
-      if (!(star || names.has(key)) || !lossy(field.type)) continue;
+      if (!(star || names.has(key) || listed.has(key)) || !lossy(field.type)) continue;
       const kind = typeof field.type === "string" ? exactOf(field.type) : undefined;
       if (!kind || kinds.has(key)) throw new FdlError("Unsupported precision for " + field.name);
       kinds.set(key, kind);
     }
   }
+  // The exact path reads every timestamp as an integer, so it is all or nothing
+  if ([...kinds].every(([key, kind]) => kind === "timestamp" && !compared(key))) kinds.clear();
   const exact = (name: string) => kinds.get(name.toLowerCase());
   if (
     kinds.size &&

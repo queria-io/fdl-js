@@ -1,6 +1,6 @@
 import { type restCatalogLoadTable } from "icebird";
 import { parseIcebergJson } from "icebird/src/json.js";
-import { FdlError } from "./repo.js";
+import { FdlError } from "../../../src/repo.js";
 import type { transport } from "./transport.js";
 
 export type Metadata = Awaited<ReturnType<typeof restCatalogLoadTable>>["metadata"];

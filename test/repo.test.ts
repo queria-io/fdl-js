@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { resolve, ExpiredError, FdlError } from "../src/index.js";
+import { versions, resolve, ExpiredError, FdlError } from "../src/index.js";
 
+const hash = (body: unknown) =>
+  "sha256:" + createHash("sha256").update(JSON.stringify(body)).digest("hex");
 const root = "https://data.example.org/lake/";
 const read = (name: string) =>
   JSON.parse(readFileSync(new URL("./fixture/rest-repo/" + name, import.meta.url), "utf8"));
@@ -14,6 +17,10 @@ function serve(catalog: unknown = list, description: unknown = manifest) {
   const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
     const body =
       url === root + "datapackage.json" ? catalog : url === root + last.path ? description : null;
+    if (body === manifest)
+      return new Response(
+        readFileSync(new URL("./fixture/rest-repo/" + last.path, import.meta.url), "utf8"),
+      );
     return body ? Response.json(body) : new Response(null, { status: 404 });
   });
   vi.stubGlobal("fetch", fetch);
@@ -34,7 +41,7 @@ it("pins the catalog with one request and fetches the description only on demand
   ]);
   for (const [, init] of fetch.mock.calls)
     expect(init).toMatchObject({
-      redirect: "error",
+      redirect: "manual",
       headers: { Authorization: "Bearer test-token" },
     });
 });
@@ -78,7 +85,8 @@ it("checks the version and schema when describing a package", async () => {
     { $schema: "unknown" },
     { "fdl:withdrawn": "gone" },
   ]) {
-    serve(list, { ...manifest, ...patch });
+    const body = { ...manifest, ...patch };
+    serve({ resources: [{ ...last, hash: hash(body) }] }, body);
     await expect((await resolve(root)).describe()).rejects.toThrow(FdlError);
   }
 });
@@ -118,10 +126,10 @@ it("uses injected fetch and the listed commits path by version or ID", async () 
   vi.stubGlobal("fetch", external);
   for (const version of ["2.0.1", commit]) {
     const injected = vi.fn(async (url: string, init?: RequestInit) => {
-      expect(init?.redirect).toBe("error");
+      expect(init?.redirect).toBe("manual");
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer example");
       if (url === root + "datapackage.json")
-        return Response.json({ resources: [{ ...last, path }] });
+        return Response.json({ resources: [{ ...last, path, hash: hash(legacy) }] });
       if (url === root + path) return Response.json(legacy);
       throw new Error("unexpected URL");
     });
@@ -152,9 +160,10 @@ it("finds unpublished legacy commits only after 404s", async () => {
 });
 
 it("does not retry an unauthorized, withdrawn or expired description at an alternate URL", async () => {
-  for (const status of [401, 403, 500, "fdl:withdrawn", "fdl:expired"]) {
+  for (const status of [302, 401, 403, 500, "fdl:withdrawn", "fdl:expired"]) {
     const fetch = vi.fn(async (url: string) => {
-      if (url === root + "datapackage.json") return Response.json(list);
+      if (url === root + "datapackage.json")
+        return Response.json({ resources: [{ ...last, hash: hash({ [status]: "removed" }) }] });
       return typeof status === "number"
         ? new Response(null, { status })
         : Response.json({ [status]: "removed" });
@@ -167,8 +176,89 @@ it("does not retry an unauthorized, withdrawn or expired description at an alter
   }
 });
 
+it("lists releases in catalog order with status and a single authenticated request", async () => {
+  const fetch = serve({
+    resources: [
+      { ...last, "fdl:withdrawn": "gone" },
+      { ...list.resources[0], "fdl:expired": "expired" },
+    ],
+  });
+  expect(await versions(root, { token: "test" })).toMatchObject([
+    {
+      version: "2.0.1",
+      commit,
+      withdrawn: true,
+      expired: false,
+      published: last["fdl:published"],
+      hash: last.hash,
+      manifestUrl: root + last.path,
+    },
+    { version: "1.0.0", expired: true, withdrawn: false },
+  ]);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    root + "datapackage.json",
+    expect.objectContaining({ headers: { Authorization: "Bearer test" } }),
+  );
+});
+
+it("selects the highest numeric release within FDL ranges", async () => {
+  serve({
+    resources: ["0.0.3", "0.0.4", "0.3.1", "0.4.0", "1.0.0", "1.0.9", "1.1.0", "2.0.0"].map(
+      (version) => ({ ...last, "fdl:version": version }),
+    ),
+  });
+  for (const [version, expected] of Object.entries({
+    "^0.0.3": "0.0.3",
+    "^0.0": "0.0.4",
+    "^0.3.0": "0.3.1",
+    "^0": "0.4.0",
+    "~1.0": "1.0.9",
+    "=1.0.0": "1.0.0",
+    "*": "2.0.0",
+    ">=1.0.0, <2": "1.1.0",
+    ">0.3 <=1.0.0": "1.0.0",
+  }))
+    expect((await resolve(root, { version })).version).toBe(expected);
+  for (const version of ["01.0.0", ">=1,", "~", "^0.0.2", "^1.0.0.1"])
+    await expect(resolve(root, { version })).rejects.toThrow(FdlError);
+});
+
+it("verifies exact bytes before parsing and retries only on explicit demand", async () => {
+  const fetch = serve();
+  const data = await resolve(root);
+  expect(data).toMatchObject({ id: list.id, hash: last.hash, manifestUrl: root + last.path });
+  const raw = readFileSync(new URL("./fixture/rest-repo/" + last.path, import.meta.url), "utf8");
+  for (const text of [raw + " ", "{"]) {
+    fetch.mockResolvedValueOnce(new Response(text));
+    await expect(data.dependencies()).rejects.toThrow("SHA-256 mismatch");
+  }
+  expect(await data.describe()).toEqual(manifest);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("requires a valid digest for published descriptions and checks dataset identity", async () => {
+  serve({ resources: [{ ...last, hash: "sha256:bad" }] });
+  await expect(resolve(root)).rejects.toThrow(FdlError);
+  const fetch = serve({ resources: [{ ...last, hash: undefined }] });
+  await expect((await resolve(root)).describe()).rejects.toThrow("missing published manifest hash");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  serve({ ...list, id: commit });
+  await expect((await resolve(root)).describe()).rejects.toThrow("dataset ID mismatch");
+});
+
+it("reports the actual manifest URL after a 404 fallback", async () => {
+  const fetch = serve({
+    resources: [{ ...last, path: "commits/" + commit + ".json", "fdl:catalog": undefined }],
+  });
+  const data = await resolve(root);
+  expect(data.catalogUrl).toBe(root + "rest/" + commit);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await data.describe();
+  expect(data.manifestUrl).toBe(root + last.path);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
 it("keeps a description without table paths pinned when a new release appears", async () => {
-  const releases = { resources: [...list.resources] };
   const description = {
     ...manifest,
     resources: [
@@ -177,6 +267,9 @@ it("keeps a description without table paths pinned when a new release appears", 
       { name: "main.filtered", type: "table" },
       { name: "guide", path: "assets/guide.md" },
     ],
+  };
+  const releases = {
+    resources: [...list.resources.slice(0, 2), { ...last, hash: hash(description) }],
   };
   const fetch = serve(releases, description);
   const pinned = await resolve(root);

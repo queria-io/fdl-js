@@ -1,110 +1,62 @@
 # @queria-io/fdl
 
-Resolve an [FDL](https://github.com/queria-io/fdl) v2 package to a fixed Iceberg REST catalog over HTTP(S). The core has no runtime dependencies. The optional SQL entry point uses [Icebird](https://github.com/hyparam/icebird) and Squirreling to run read-only queries in the client.
+Resolve an [FDL](https://github.com/queria-io/fdl) package version and its direct dependencies to pinned Iceberg REST catalog URLs. The SDK has no runtime dependencies. Choose an Iceberg client to read the tables.
 
-Use DuckLake to edit tables or import CSV, JSON or Parquet directly with `fdl table add`. Use the FDL CLI to package and publish versions. The JavaScript SDK only reads them.
+## Resolve a package
 
-This branch targets `0.36.0-next.0`. The preview workflow runs manually on main and stages only `0.36.0-next.N` with npm tag `next`. The install commands below apply after preview publication.
-
-## Resolve a version
-
-```sh
-npm install @queria-io/fdl@next
-```
+This branch targets `0.36.0-next.0`. After preview publication, install with `npm install @queria-io/fdl@next`.
 
 ```ts
-import { resolve } from "@queria-io/fdl";
+import { resolve, versions } from "@queria-io/fdl";
 
 const url = "https://data.queria.io/datasets/queria/reinfolib/";
-const dataset = await resolve(url, { version: "^1.4" });
+const dataset = await resolve(url, {
+  version: "^1.4",
+});
 console.log(dataset.version, dataset.commit, dataset.catalogUrl);
-const description = await dataset.describe();
+
+const metadata = await dataset.describe();
+console.log(metadata.name, metadata.resources);
+
+// Only request the full release history when needed.
+console.log(await versions(url));
 ```
 
-Pass the dataset root. The returned catalog URL ends in `/rest/<commit>` and can be used with another Iceberg REST client. Supply that client's authentication separately. The URL contains no token.
+Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Select a numeric release (`1.4.2`), a UUIDv7 commit, or a range. Supported ranges include `*`, `^1.4`, `~1.4`, `=1.4.2` and comparisons joined by commas or spaces (`>=1.4.0, <2`). The highest available matching version wins. For example, `^0.3.1` stops before 0.4.0. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
 
-- Omit `version` for the latest available release. An exact version such as `1.4.2` pins a release. FDL ranges such as `^1` or `^1.4` select the highest available release in the same major at or above the lower bound.
-- Published versions need only the version list. Call `describe()` to fetch package information from `datapackage-<id>.json` or `commits/<id>.json`. Only a 404 triggers the alternate path. Table access never needs a package file list.
-- A commit ID may also identify an unpublished commit. Resolution then reads its description to check availability and returns an undefined version.
-- Explicit requests for withdrawn or expired versions throw `ExpiredError`. Reconnect to pick up a newer release.
+Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions support `datapackage-<commit>.json` and `commits/<commit>.json`. Only a 404 triggers the alternate path. On success, `manifestUrl` reflects the path used.
 
-## Query with SQL
+For a listed release, the SDK checks the SHA-256 of the description bytes against the release entry before parsing JSON. A missing digest or mismatch prevents reading the description. This requires Web Crypto (HTTPS or localhost in browsers). Use a trusted source for the release list. An unlisted commit has no reference hash, so the SDK checks its metadata and exposes `hash` as undefined. The SDK never downloads data files for verification.
 
-Install the SQL peers alongside the SDK. Use Node 20+ or an ES module bundler.
-
-```sh
-npm install @queria-io/fdl@next icebird@0.10.10 squirreling@0.17.17 hyparquet@1.35.4 hyparquet-compressors@1.1.6
-```
+## Direct dependencies
 
 ```ts
-import { connect } from "@queria-io/fdl/sql";
-
-const db = await connect("https://data.queria.io/datasets/queria/reinfolib/", {
-  version: "1.4.2",
-});
-const result = await db.query(`
-  SELECT year, SUM(current_price) AS total
-  FROM "real_estate.land_prices"
-  WHERE prefecture_code = '13'
-  GROUP BY year
-  ORDER BY year
-`);
-console.log(await result.toArray());
-```
-
-Quote the complete table identifier, including its namespace. Use unique output names, especially in joins. The SQL dialect is Squirreling's. Each connection pins one version and exposes the same fields as `resolve()`. It reuses catalog configuration and immutable Avro reads across queries. Release the connection to release that cache.
-
-### Choose one output per query
-
-```ts
-const sql = 'SELECT year, current_price FROM "real_estate.land_prices" LIMIT 10000';
-const { rows, columns } = await (await db.query(sql)).toColumns();
-const prices = columns.current_price!;
-for (let i = 0; i < rows; i++) {
-  if (prices.valid?.[i] !== 0) console.log(prices.values[i]);
-}
-
-const controller = new AbortController();
-const stream = await db.query(sql, { signal: controller.signal });
-for await (const batch of stream.batches()) {
-  console.log(batch.rows, batch.columns.year!.values);
+const upstream = await dataset.dependencies();
+for (const dependency of Object.values(upstream)) {
+  if (dependency) console.log(dependency.name, dependency.version, dependency.catalogUrl);
 }
 ```
 
-Each result exposes its column names and can be consumed once. Run the query again for a different representation.
+Entries are keyed by their local names in the published manifest's `fdl:dependencies`. Each exposes the dataset ID, root URL, version, commit and declared hash. HTTP(S) pins include a candidate catalog URL. Local `file://` pins have no catalog URL and the SDK never opens local files. A package without data dependencies returns an empty object. External identifier definitions stay in the description.
 
-- `toArray()` collects row objects.
-- `toColumns()` collects column vectors. Native batch plans can skip row objects. Plans that only return rows, including some aggregates, are converted from the row stream.
-- `batches()` yields the same column format incrementally. Prefer it for large results. A query may still buffer intermediate data for sorting or aggregation.
+The publisher has already locked these versions. The SDK reads the pins without fetching upstream packages, verifying their hashes or checking their current availability. To follow another level, validate the upstream HTTP(S) URL and call `resolve(dependency.url, { version: dependency.commit })` with that host's credentials.
 
-Numeric columns may use typed arrays. A zero in the optional validity mask marks a null. Ordinary arrays contain nulls directly. Empty or all-null results can use ordinary arrays. Integers may be bigint. Avoid assuming a fixed vector type across batches.
+## Read a table with an Iceberg client
 
-### Precision
-
-Queries that reference a top-level DECIMAL, TIMESTAMP or TIMESTAMPTZ use an integer scan of the Iceberg snapshot. Comparisons use the original SQL literals, fixed-point integers and epoch microseconds. Use plain decimals or `timestamp '1969-12-31 23:59:59.999999'`. Offsets on `timestamptz` literals are honored. The default zone is UTC.
-
-Use one SELECT on one table. Comparisons, IN, BETWEEN, IS NULL, GROUP BY, COUNT(*) and ordering are supported. Arithmetic, SUM, AVG, other functions on those values, nested exact types and unsupported expressions throw. This path reads projected columns across files without predicate pruning. For exact aggregates, use the pinned catalog in an engine with appropriate decimal support.
-
-All outputs return fixed-point strings for decimals. Timestamps become JavaScript Dates after evaluation, so distinct microseconds can display as the same millisecond. Use the catalog directly if you need microseconds in the output.
-
-### Authentication
-
-Pass `{ version, token }` to either entry point with a bearer token for the dataset. Use HTTPS for credentials. The client rejects redirects and requires the static catalog and all referenced files to be under the dataset root. Cross-origin storage, signed object URLs and credential vending are outside this transport. Browser deployments need CORS for the relevant GET, HEAD, Range and Authorization requests. Keep long-lived credentials out of browser bundles.
-
-Both entry points accept a fetch function for service bindings, local mirrors or R2 adapters. It receives absolute dataset URLs and RequestInit for JSON, HEAD and byte-range GET requests. Preserve the headers and reject redirects. Return 404 for missing objects.
+For example, install Icebird separately and pass the public catalog URL to it.
 
 ```ts
-const db = await connect(url, {
-  fetch: (url, init) => env.DATA.fetch(url, init),
-});
+import { restCatalogConnect, restCatalogLoadTable } from "icebird";
+
+const catalog = await restCatalogConnect({ url: dataset.catalogUrl });
+const table = await restCatalogLoadTable(catalog, { namespace: "real_estate", table: "land_prices" });
+console.log(table.metadata.location);
 ```
 
-## Migration
+For private packages, pass `{ token, fetch }` to `resolve()` as needed. The fetch function receives the absolute URL and RequestInit. Preserve headers and reject redirects. Use HTTPS for credentials. The token applies only to package requests. Configure access separately in your Iceberg client.
 
-This is a breaking redesign. Replace `open()` with `resolve()` for package metadata or `connect()` for queries. Replace table and Parquet readers, filters and row counts with SQL. The old store, Node, DuckDB, follow and precision helper APIs are removed. To poll for updates, resolve the same version range again and compare commits. For a separate SQL engine, use `catalogUrl` directly. Keep existing consumers on 0.35.0 until migrated.
+## Migration and development
 
-For indexed lookups, store stable keys and query them with IN or ranges. SQL OFFSET does not identify a physical row after deletes or file rewrites. Where an index must address physical positions, keep that code in the index reader. Pin the commit and file path, resolve the snapshot through Iceberg, and use Hyparquet rowStart/rowEnd with field IDs and position deletes applied. Rebuild the index when its snapshot changes.
+The preview exports only the root entry point. Replace the former SQL subpath or low-level readers with a separate Iceberg client. Precision, filters, deletion handling and result formats depend on that client. Validate decimal and timestamp behavior before migrating. SQL OFFSET does not identify physical row positions. Keep position indexes tied to their exact snapshot and data files.
 
-## Development
-
-Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test` and `pnpm build`. Tests serve three local FDL releases through a mocked fetch transport. See `test/make-fixture.sh` to regenerate the data. `test/make-precise-fixture.sh` also builds a local Iceberg snapshot and 53 DuckDB reference sets for precision tests.
+Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`. The manual preview workflow stages only `0.36.0-next.N` with the npm tag `next`.

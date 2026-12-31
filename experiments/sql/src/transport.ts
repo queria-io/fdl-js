@@ -1,4 +1,4 @@
-import { datasetRoot, FdlError, type ResolveOptions } from "./repo.js";
+import { datasetRoot, FdlError, type ResolveOptions } from "../../../src/repo.js";
 
 // Manifest references must not carry credentials to a different dataset.
 function scoped(path: string, base: string) {

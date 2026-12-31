@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { resolve, FdlError } from "../src/index.js";
 
+const hash = (body: unknown) =>
+  "sha256:" + createHash("sha256").update(JSON.stringify(body)).digest("hex");
 const root = "https://example.org/finance/";
 const commit = "01a2c94b-1549-7234-8594-079f990ffcd5";
 const pin = {
@@ -12,20 +15,23 @@ const pin = {
   hash: "sha256:" + "a".repeat(64),
 };
 function source(pins?: unknown) {
+  const body = {
+    $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
+    name: "finance",
+    created: "2026-01-01T00:00:00Z",
+    "fdl:commit": commit,
+    resources: [],
+    "fdl:dependencies": pins,
+    "fdl:definitions": [pin],
+  };
   return vi.fn(async (url: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer parent");
     if (url === root + "datapackage.json")
-      return Response.json({ resources: [{ "fdl:version": "1.2.3", "fdl:commit": commit }] });
+      return Response.json({
+        resources: [{ "fdl:version": "1.2.3", "fdl:commit": commit, hash: hash(body) }],
+      });
     expect(url).toBe(root + "datapackage-" + commit + ".json");
-    return Response.json({
-      $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
-      name: "finance",
-      created: "2026-01-01T00:00:00Z",
-      "fdl:commit": commit,
-      resources: [],
-      "fdl:dependencies": pins,
-      "fdl:definitions": [pin],
-    });
+    return Response.json(body);
   });
 }
 
@@ -74,4 +80,12 @@ it("allows retry after a failed description request", async () => {
   await expect(db.describe()).rejects.toThrow(/503/);
   expect((await db.dependencies()).company?.commit).toBe(pin.commit);
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("lists file pins without opening files or deriving HTTP endpoints", async () => {
+  const fetch = source([pin, { ...pin, name: "__proto__", url: "file:///tmp/archive/" }]);
+  const deps = await (await resolve(root, { token: "parent", fetch })).dependencies();
+  expect(Object.getPrototypeOf(deps)).toBeNull();
+  expect(deps.__proto__).toEqual({ ...pin, name: "__proto__", url: "file:///tmp/archive/" });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

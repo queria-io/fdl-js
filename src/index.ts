@@ -1,5 +1,8 @@
 export {
   resolve,
+  versions,
+  type Release,
+  type RequestOptions,
   type ResolveOptions,
   type Fetch,
   type Dataset,

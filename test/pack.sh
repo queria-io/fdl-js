@@ -16,7 +16,7 @@ import * as sdk from '@queria-io/fdl'
 const dir = 'node_modules/@queria-io/fdl'
 const pkg = JSON.parse(readFileSync(dir + '/package.json', 'utf8'))
 assert.deepEqual(Object.keys(pkg.exports), ['.'])
-assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError', 'FdlError', 'resolve'])
+assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError', 'FdlError', 'resolve', 'versions'])
 for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies'])
   assert.deepEqual(Object.keys(pkg[key] ?? {}), [])
 assert.deepEqual(readdirSync(dir + '/src').sort(), ['index.ts', 'repo.ts'])

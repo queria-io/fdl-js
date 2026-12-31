@@ -10,7 +10,7 @@ function serve(rewrite?: (key: string, data: Buffer) => Buffer, fixtureDir = "re
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
     const path = String(input);
     expect(path.startsWith(root)).toBe(true);
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe(path.startsWith(root + "datapackage") ? "manual" : "error");
     const headers = new Headers(init.headers);
     expect(headers.get("authorization")).toBe("Bearer test");
     const key = path.slice(root.length);

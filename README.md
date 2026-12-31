@@ -7,20 +7,26 @@ Resolve an [FDL](https://github.com/queria-io/fdl) package version and its direc
 This branch targets `0.36.0-next.0`. After preview publication, install with `npm install @queria-io/fdl@next`.
 
 ```ts
-import { resolve } from "@queria-io/fdl";
+import { resolve, versions } from "@queria-io/fdl";
 
-const dataset = await resolve("https://data.queria.io/datasets/queria/reinfolib/", {
+const url = "https://data.queria.io/datasets/queria/reinfolib/";
+const dataset = await resolve(url, {
   version: "^1.4",
 });
 console.log(dataset.version, dataset.commit, dataset.catalogUrl);
 
 const metadata = await dataset.describe();
 console.log(metadata.name, metadata.resources);
+
+// Only request the full release history when needed.
+console.log(await versions(url));
 ```
 
-Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Use a release such as `1.4.2`, an FDL caret range such as `^1` or `^1.4`, or a commit ID. Ranges stay within the requested major. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
+Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Select a numeric release (`1.4.2`), a UUIDv7 commit, or a range. Supported ranges include `*`, `^1.4`, `~1.4`, `=1.4.2` and comparisons joined by commas or spaces (`>=1.4.0, <2`). The highest available matching version wins. For example, `^0.3.1` stops before 0.4.0. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
 
-Resolving a published release reads only `datapackage.json`. The catalog URL ends in `/rest/<commit>`. No table files are requested. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions support `datapackage-<commit>.json` and `commits/<commit>.json`. Only a 404 triggers the alternate path.
+Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions support `datapackage-<commit>.json` and `commits/<commit>.json`. Only a 404 triggers the alternate path. On success, `manifestUrl` reflects the path used.
+
+For a listed release, the SDK checks the SHA-256 of the description bytes against the release entry before parsing JSON. A missing digest or mismatch prevents reading the description. This requires Web Crypto (HTTPS or localhost in browsers). Use a trusted source for the release list. An unlisted commit has no reference hash, so the SDK checks its metadata and exposes `hash` as undefined. The SDK never downloads data files for verification.
 
 ## Direct dependencies
 
@@ -31,9 +37,9 @@ for (const dependency of Object.values(upstream)) {
 }
 ```
 
-Entries are keyed by their local names in the published manifest's `fdl:dependencies`. Each exposes the dataset ID, normalized HTTP(S) root URL, version, commit, declared hash and pinned catalog URL. A package without data dependencies returns an empty object. External identifier definitions stay in the description.
+Entries are keyed by their local names in the published manifest's `fdl:dependencies`. Each exposes the dataset ID, root URL, version, commit and declared hash. HTTP(S) pins include a candidate catalog URL. Local `file://` pins have no catalog URL and the SDK never opens local files. A package without data dependencies returns an empty object. External identifier definitions stay in the description.
 
-The publisher has already locked these versions. The SDK reads the pins without fetching upstream packages, verifying their hashes or checking their current availability. To follow another level, validate the upstream URL and call `resolve(dependency.url, { version: dependency.commit })` with that host's credentials.
+The publisher has already locked these versions. The SDK reads the pins without fetching upstream packages, verifying their hashes or checking their current availability. To follow another level, validate the upstream HTTP(S) URL and call `resolve(dependency.url, { version: dependency.commit })` with that host's credentials.
 
 ## Read a table with an Iceberg client
 

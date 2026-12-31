@@ -1,8 +1,6 @@
-name: Stage npm preview
+name: Stage npm release
 
-# This line breaks the API used by existing 0.x consumers. Increment the
-# prerelease number in package.json for each preview. A maintainer must
-# dispatch the workflow from main and separately approve the stage on npm.
+# Dispatch from main and separately approve the staged release on npm.
 on:
   workflow_dispatch:
 
@@ -34,12 +32,13 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
-      - name: Stage only 0.36.0-next.N with the next tag
+      - run: bash test/pack.sh
+      - name: Stage 0.36.0 with the latest tag
         run: |
           node --input-type=commonjs <<'NODE'
-          const { version, publishConfig } = require('./package.json')
-          if (!/^0\.36\.0-next\.(0|[1-9]\d*)$/.test(version) || publishConfig.tag !== 'next') {
-            throw new Error('Expected 0.36.0-next.N with the next tag')
+          const { name, version, publishConfig } = require('./package.json')
+          if (name !== '@queria-io/fdl' || version !== '0.36.0' || publishConfig.tag !== 'latest') {
+            throw new Error('Expected @queria-io/fdl@0.36.0 with the latest tag')
           }
           NODE
-          npx --yes npm@12.2.2 stage publish --tag next
+          npx --yes npm@12.2.2 stage publish --tag latest

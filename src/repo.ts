@@ -23,7 +23,9 @@ export type Manifest = {
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-export type RequestOptions = {
+export type Cancellation = { signal?: AbortSignal };
+
+export type RequestOptions = Cancellation & {
   /** Handles package requests and, when connected, catalog and data reads. */
   fetch?: Fetch;
 
@@ -69,9 +71,9 @@ export type Dataset = {
   /** Derived Iceberg REST endpoint. No connectivity probe is made. */
   readonly catalogUrl: string;
   /** Read the package description separately from table data. */
-  describe(): Promise<Manifest>;
+  describe(options?: Cancellation): Promise<Manifest>;
   /** Read direct pins without connecting to any upstream host. */
-  dependencies(): Promise<Readonly<Record<string, Dependency | undefined>>>;
+  dependencies(options?: Cancellation): Promise<Readonly<Record<string, Dependency | undefined>>>;
 };
 
 export function datasetRoot(url: string): string {
@@ -92,8 +94,9 @@ export function datasetRoot(url: string): string {
   return root.href.endsWith("/") ? root.href : root.href + "/";
 }
 
-export function authInit(token?: string): RequestInit {
-  return { redirect: "manual", headers: token ? { Authorization: "Bearer " + token } : {} };
+export function authInit(token?: string, signal?: AbortSignal): RequestInit {
+  signal?.throwIfAborted();
+  return { signal, redirect: "manual", headers: token ? { Authorization: "Bearer " + token } : {} };
 }
 
 type Listed = {
@@ -270,13 +273,15 @@ function manifestPath(commit: string) {
 
 async function versionList(
   root: string,
-  { fetch: request = globalThis.fetch, token }: RequestOptions,
+  { fetch: request = globalThis.fetch, token, signal }: RequestOptions,
   allowMissing = false,
 ) {
-  const response = await request(root + "datapackage.json", authInit(token));
+  const response = await request(root + "datapackage.json", authInit(token, signal));
+  signal?.throwIfAborted();
   if (response.status === 404 && allowMissing) return { id: undefined, list: [] };
   if (!response.ok) throw new FdlError("HTTP " + response.status + " reading datapackage.json");
   const body: unknown = await response.json();
+  signal?.throwIfAborted();
   if (!isRecord(body) || !Array.isArray(body.resources) || !body.resources.every(isListed))
     throw new FdlError("invalid version list");
   const id = body.id;
@@ -320,12 +325,15 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
     throw new ExpiredError("version expired at " + entry["fdl:expired"]);
   const commit = entry?.["fdl:commit"] ?? version;
   const key = manifestPath(commit);
-  async function loadManifest(): Promise<Manifest> {
+  async function loadManifest(signal?: AbortSignal): Promise<Manifest> {
     if (entry && !entry.hash) throw new FdlError("missing published manifest hash");
-    const response = await request(root + key, authInit(token));
+    const response = await request(root + key, authInit(token, signal));
+    signal?.throwIfAborted();
     if (!response.ok) throw new FdlError("HTTP " + response.status + " reading " + key);
     const bytes = await response.arrayBuffer();
+    signal?.throwIfAborted();
     if (entry?.hash) await verify(bytes, entry.hash);
+    signal?.throwIfAborted();
     const body: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!isRecord(body)) throw new FdlError("invalid manifest for " + commit);
     if (body["fdl:withdrawn"] !== undefined)
@@ -339,14 +347,22 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
     return body;
   }
   // Only the description can confirm that an unpublished commit exists and is live.
+  let cached: Manifest | undefined;
   let pending: Promise<Manifest> | undefined;
-  function description() {
-    return (pending ??= loadManifest().catch((error: unknown) => {
-      pending = undefined;
-      throw error;
-    }));
+  async function description({ signal }: Cancellation = {}) {
+    signal?.throwIfAborted();
+    if (cached) return cached;
+    // A cancellable request must never own another caller's in-flight read.
+    const manifest = await (signal
+      ? loadManifest(signal)
+      : (pending ??= loadManifest().finally(() => {
+          pending = undefined;
+        })));
+    signal?.throwIfAborted();
+    cached = manifest;
+    return manifest;
   }
-  const unpublished = entry ? undefined : await description();
+  const unpublished = entry ? undefined : await description(options);
   return {
     id: id ?? unpublished?.id,
     hash: entry?.hash,
@@ -354,7 +370,7 @@ export async function resolve(url: string, options: ResolveOptions = {}): Promis
     version: entry?.["fdl:version"],
     commit,
     catalogUrl: catalogUrl(root, commit),
-    describe: async () => structuredClone(await description()),
-    dependencies: async () => dependencies(await description()),
+    describe: async (opts) => structuredClone(await description(opts)),
+    dependencies: async (opts) => dependencies(await description(opts)),
   };
 }

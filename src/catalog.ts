@@ -22,6 +22,7 @@ export async function catalogAt(
     if (!response.ok)
       throw new FdlError("Iceberg REST HTTP " + response.status + " reading " + path);
     const body: unknown = parseIcebergJson(await response.text());
+    signal?.throwIfAborted();
     if (!record(body)) throw new FdlError("Invalid Iceberg REST response");
     return body;
   }

@@ -1,0 +1,49 @@
+{
+  "sources": {
+    "p": {
+      "name": "e_stat",
+      "version": "1.7.0",
+      "commit": "01a2c4ed-dfa4-7512-8c02-2a27d89b9f75"
+    },
+    "l": {
+      "name": "reinfolib",
+      "version": "1.4.2",
+      "commit": "01a2c47b-756e-771a-a0ac-bfef4805867e"
+    },
+    "g": {
+      "name": "lg_code",
+      "version": "1.2.0",
+      "commit": "01a2c026-a2aa-77aa-b273-aba3be7f59da"
+    }
+  },
+  "queries": [
+    {
+      "name": "year",
+      "sql": "SELECT city_code, count(*) AS n FROM \"real_estate.land_prices\" WHERE year = 2026 GROUP BY city_code ORDER BY n DESC, city_code LIMIT 10",
+      "sha256": "a733a6f919ef3f2cdbc5ef1029fcd303e3fb7f3a8028e5df4b798d07b8fb0999",
+      "requests": 144,
+      "bytes": 1067387
+    },
+    {
+      "name": "region",
+      "sql": "SELECT year, count(*) AS n FROM \"real_estate.land_prices\" WHERE prefecture_code = '13' GROUP BY year ORDER BY year",
+      "sha256": "684dd10dcd7e14e1767b8d9eb6f11e7124ad546e99a9c5fac045d3df071edba7",
+      "requests": 42,
+      "bytes": 610195
+    },
+    {
+      "name": "id",
+      "sql": "SELECT year, city_code, current_price FROM \"real_estate.land_prices\" WHERE point_id = 3000001 ORDER BY year, city_code, current_price",
+      "sha256": "be1befb19d1424d0cc61028536c8375e284eb0e83a500527c3ad933d8a6f9310",
+      "requests": 51,
+      "bytes": 840777
+    },
+    {
+      "name": "national",
+      "sql": "SELECT l.city_code, p.population, COUNT(*) AS plots FROM \"l.real_estate.land_prices\" l JOIN \"p.census.population_and_households_by_city_2025\" p ON l.city_code=p.area_code JOIN \"g.main.mart_lg_code\" g ON g.lg_code_5=l.city_code WHERE l.\"year\"='2026' AND p.population>=200000 GROUP BY l.city_code, p.population ORDER BY plots DESC, l.city_code LIMIT 10",
+      "sha256": "cba7ee6c34e1d821b2df1e17295fb27d81301ed20d0ccef49b47c5764aece893",
+      "requests": 152,
+      "bytes": 1429068
+    }
+  ]
+}

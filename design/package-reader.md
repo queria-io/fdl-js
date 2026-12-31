@@ -31,7 +31,11 @@ The router validates aliases before table reads. Each table uses its own catalog
 
 ## Repeated reads
 
-Each pinned catalog keeps validated table metadata and Icebird's Avro cache. One GET supplies both the bytes and length of a manifest list of unknown size. A separate least-recently-used cache keeps at most 4 MiB and 1,024 non-Avro ranges per reader. Keys include the scoped URL, file size and exact byte interval. Readers copy the bytes before reuse. Failures and oversized ranges do not enter the cache. SQL runs on every call, including after a filter change. Concurrent misses can still issue separate requests.
+Each pinned catalog keeps validated table metadata and completed Avro objects. One GET supplies both the bytes and length of a manifest list of unknown size. A separate least-recently-used cache keeps at most 4 MiB and 1,024 non-Avro ranges per reader. Keys include the scoped URL, file size and exact byte interval. Readers copy the bytes before reuse. Failures and oversized ranges do not enter the cache. SQL runs on every call, including after a filter change. Concurrent misses can still issue separate requests.
+
+## Cancellation
+
+Each operation owns its signal. Connection setup ends after the catalog configuration loads. SQL cancellation covers table metadata, Avro, delete files and Parquet through the last consumed batch. Cache completed bytes instead of file handles bound to a previous query. Concurrent queries can cancel independently. A cached whole file can satisfy partial reads within the existing range budget.
 
 ## Optional HTTP range coalescing
 

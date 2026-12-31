@@ -1,9 +1,10 @@
-import { cachingResolver, icebergDataSource } from "icebird";
+import { icebergDataSource } from "icebird";
 import { executeSql, extractTables, parseSql } from "squirreling";
 import { catalogAt } from "./catalog.js";
 import { exactSource } from "./physical.js";
 import { precisionPlan, withoutZone } from "./precision.js";
 import {
+  type Cancellation,
   type Dataset,
   COMMIT,
   datasetRoot,
@@ -22,14 +23,14 @@ export type DatasetSource = RangeOptions &
     | ({ from: Dataset; dependency: string; trustedRoot?: string } & RequestOptions)
   );
 
-type Query = { query(sql: string, options?: { signal?: AbortSignal }): Promise<SqlResult> };
+type Query = { query(sql: string, options?: Cancellation): Promise<SqlResult> };
 export type Connection = Dataset & Query;
 export type MultiConnection = Query & { readonly datasets: Readonly<Record<string, Dataset>> };
 
 async function pin(source: DatasetSource): Promise<Dataset> {
   if (!("from" in source)) return resolve(source.url, source);
-  const { from, dependency, trustedRoot, token, fetch } = source;
-  const pins = await from.dependencies();
+  const { from, dependency, trustedRoot, token, fetch, signal } = source;
+  const pins = await from.dependencies({ signal });
   const entry = Object.hasOwn(pins, dependency) ? pins[dependency] : undefined;
   if (!entry) throw new FdlError("Unknown dependency " + dependency);
   if (!entry.catalogUrl) throw new FdlError("Local dependency has no HTTP catalog: " + dependency);
@@ -39,7 +40,7 @@ async function pin(source: DatasetSource): Promise<Dataset> {
       : token !== undefined || fetch !== undefined
   )
     throw new FdlError("Expected matching trustedRoot for " + dependency);
-  const dataset = await resolve(entry.url, { version: entry.commit, token, fetch });
+  const dataset = await resolve(entry.url, { version: entry.commit, token, fetch, signal });
   if (
     dataset.version !== entry.version ||
     dataset.hash !== entry.hash ||
@@ -57,7 +58,10 @@ async function open(source: DatasetSource) {
 
 /** Each connection fixes all its snapshots before the first query. */
 export function connect(url: string, options?: ResolveOptions & RangeOptions): Promise<Connection>;
-export function connect(sources: Readonly<Record<string, DatasetSource>>): Promise<MultiConnection>;
+export function connect(
+  sources: Readonly<Record<string, DatasetSource>>,
+  options?: Cancellation,
+): Promise<MultiConnection>;
 export async function connect(
   input: string | Readonly<Record<string, DatasetSource>>,
   options: ResolveOptions & RangeOptions = {},
@@ -75,7 +79,14 @@ export async function connect(
   const readers = new Map<string, Reader>();
   await Promise.all(
     entries.map(async ([alias, source]) => {
-      const pending = opened.get(source) ?? open(source);
+      let pending = opened.get(source);
+      if (!pending) {
+        const signal =
+          options.signal && source.signal
+            ? AbortSignal.any([options.signal, source.signal])
+            : (options.signal ?? source.signal);
+        pending = open({ ...source, signal });
+      }
       opened.set(source, pending);
       const { dataset, reader } = await pending;
       datasets[alias] = dataset;
@@ -113,18 +124,17 @@ async function openCatalog(url: string, options: RequestOptions & RangeOptions) 
   if (split < 0 || !COMMIT.test(commit)) throw new FdlError("expected a pinned /rest/<commit> URL");
   const root = catalogUrl.slice(0, split + 1);
   const io = transport(root, options);
-  const load = await catalogAt(catalogUrl, io);
-  const avro = cachingResolver({ reader: io.reader });
-  const resolver = {
+  const load = await catalogAt(catalogUrl, io, options.signal);
+  const resolver = (signal?: AbortSignal) => ({
     reader(path: string, length?: number) {
       if (
         path.endsWith(".avro") &&
         !new URL(path).href.startsWith(root + "catalog/" + commit + "/")
       )
         throw new FdlError("Iceberg manifest outside pinned commit");
-      return (path.endsWith(".avro") ? avro : io).reader(path, length);
+      return io.reader(path, length, signal);
     },
-  };
+  });
   return { commit, catalogUrl, load, resolver };
 }
 
@@ -138,7 +148,7 @@ function queryWith(route: (ref: string) => { reader: Reader; table: string }): Q
       refs.map(async ({ ref, reader, table }) => ({
         ref,
         metadata: await reader.load(table, signal),
-        resolver: reader.resolver,
+        resolver: reader.resolver(signal),
       })),
     );
     signal?.throwIfAborted();

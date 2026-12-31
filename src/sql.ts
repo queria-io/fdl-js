@@ -13,12 +13,14 @@ import {
   type ResolveOptions,
 } from "./repo.js";
 import { wrapResult, type SqlResult } from "./result.js";
-import { transport } from "./transport.js";
+import { transport, type RangeOptions } from "./transport.js";
 export type { SqlResult, ColumnData, Columns } from "./result.js";
 
-export type DatasetSource =
-  | ({ url: string } & ResolveOptions)
-  | ({ from: Dataset; dependency: string; trustedRoot?: string } & RequestOptions);
+export type DatasetSource = RangeOptions &
+  (
+    | ({ url: string } & ResolveOptions)
+    | ({ from: Dataset; dependency: string; trustedRoot?: string } & RequestOptions)
+  );
 
 type Query = { query(sql: string, options?: { signal?: AbortSignal }): Promise<SqlResult> };
 export type Connection = Dataset & Query;
@@ -54,11 +56,11 @@ async function open(source: DatasetSource) {
 }
 
 /** Each connection fixes all its snapshots before the first query. */
-export function connect(url: string, options?: ResolveOptions): Promise<Connection>;
+export function connect(url: string, options?: ResolveOptions & RangeOptions): Promise<Connection>;
 export function connect(sources: Readonly<Record<string, DatasetSource>>): Promise<MultiConnection>;
 export async function connect(
   input: string | Readonly<Record<string, DatasetSource>>,
-  options: ResolveOptions = {},
+  options: ResolveOptions & RangeOptions = {},
 ): Promise<Connection | MultiConnection> {
   if (typeof input === "string") {
     const dataset = await resolve(input, options);
@@ -94,7 +96,7 @@ export async function connect(
 }
 
 /** Use a pinned FDL REST endpoint without reading package metadata. */
-export async function connectCatalog(url: string, options: RequestOptions = {}) {
+export async function connectCatalog(url: string, options: RequestOptions & RangeOptions = {}) {
   const reader = await openCatalog(url, options);
   return {
     commit: reader.commit,
@@ -104,7 +106,7 @@ export async function connectCatalog(url: string, options: RequestOptions = {}) 
 }
 
 type Reader = Awaited<ReturnType<typeof openCatalog>>;
-async function openCatalog(url: string, options: RequestOptions) {
+async function openCatalog(url: string, options: RequestOptions & RangeOptions) {
   const catalogUrl = datasetRoot(url).slice(0, -1);
   const split = catalogUrl.lastIndexOf("/rest/");
   const commit = catalogUrl.slice(split + 6);

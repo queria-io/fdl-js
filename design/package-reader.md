@@ -32,3 +32,9 @@ The router validates aliases before table reads. Each table uses its own catalog
 ## Repeated reads
 
 Each pinned catalog keeps validated table metadata and Icebird's Avro cache. One GET supplies both the bytes and length of a manifest list of unknown size. A separate least-recently-used cache keeps at most 4 MiB and 1,024 non-Avro ranges per reader. Keys include the scoped URL, file size and exact byte interval. Readers copy the bytes before reuse. Failures and oversized ranges do not enter the cache. SQL runs on every call, including after a filter change. Concurrent misses can still issue separate requests.
+
+## Optional HTTP range coalescing
+
+The default transport requests exactly the ranges supplied by the reader. With `coalesceRanges: true`, a Parquet handle batches cache misses until the next microtask. It sorts them by offset and combines non-overlapping reads with gaps up to 32 KiB, limiting a combined request to 2 MiB and three times the requested bytes. The transport validates the response before splitting it and caches only requested slices. The extra bytes in gaps can outweigh the benefit of fewer requests.
+
+Icebird 0.10.10 selects Bloom filters inside the scan after reading the footer. The transport cannot identify low-cardinality predicates from offsets alone. Keep the built-in policy until Icebird exposes a scan hook.

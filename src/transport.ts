@@ -1,4 +1,5 @@
-import { datasetRoot, FdlError, type ResolveOptions } from "./repo.js";
+import { batchRanges } from "./ranges.js";
+import { datasetRoot, FdlError, type RequestOptions } from "./repo.js";
 
 // Manifest references must not carry credentials to a different dataset.
 function scoped(path: string, base: string) {
@@ -13,7 +14,15 @@ function scoped(path: string, base: string) {
   return url.href;
 }
 
-export function transport(url: string, { fetch: send = globalThis.fetch, token }: ResolveOptions) {
+export type RangeOptions = {
+  /** Combine concurrent Parquet reads at the cost of extra bytes. Off by default. */
+  coalesceRanges?: boolean;
+};
+
+export function transport(
+  url: string,
+  { fetch: send = globalThis.fetch, token, coalesceRanges }: RequestOptions & RangeOptions,
+) {
   const base = datasetRoot(url);
   // Immutable objects only. Keep the budget local to a single authenticated reader.
   const ranges = new Map<string, ArrayBuffer>();
@@ -57,6 +66,30 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
     const byteLength = length;
     if (!Number.isSafeInteger(byteLength) || byteLength < 0)
       throw new FdlError("invalid Iceberg size");
+    async function fetchRange(start: number, end: number) {
+      const response = await request(target, {
+        headers: { Range: "bytes=" + start + "-" + (end - 1) },
+      });
+      if (response.status !== 206 && response.status !== 200)
+        throw new FdlError("HTTP " + response.status + " reading Iceberg range");
+      const data = await response.arrayBuffer();
+      if (response.status === 200 && data.byteLength === byteLength) {
+        full = data;
+        return full.slice(start, end);
+      }
+      const range = response.headers.get("content-range");
+      if (
+        response.status !== 206 ||
+        data.byteLength !== end - start ||
+        (range !== null && range !== "bytes " + start + "-" + (end - 1) + "/" + byteLength)
+      )
+        throw new FdlError("invalid Iceberg range response");
+      // A small file arrives whole with its footer. Keep it for the row groups
+      if (start === 0 && end === byteLength) full = data;
+      return data;
+    }
+    const read =
+      coalesceRanges === true && target.endsWith(".parquet") ? batchRanges(fetchRange) : fetchRange;
     return {
       byteLength,
       async slice(start: number, end = byteLength) {
@@ -77,27 +110,7 @@ export function transport(url: string, { fetch: send = globalThis.fetch, token }
           ranges.set(key, saved);
           return saved.slice(0);
         }
-        const response = await request(target, {
-          headers: { Range: "bytes=" + start + "-" + (end - 1) },
-        });
-        if (response.status !== 206 && response.status !== 200)
-          throw new FdlError("HTTP " + response.status + " reading Iceberg range");
-        const data = await response.arrayBuffer();
-        if (response.status === 200 && data.byteLength === byteLength) {
-          full = data;
-          const slice = full.slice(start, end);
-          if (!target.endsWith(".avro")) remember(key, slice);
-          return slice;
-        }
-        const range = response.headers.get("content-range");
-        if (
-          response.status !== 206 ||
-          data.byteLength !== end - start ||
-          (range !== null && range !== "bytes " + start + "-" + (end - 1) + "/" + byteLength)
-        )
-          throw new FdlError("invalid Iceberg range response");
-        // A small file arrives whole with its footer. Keep it for the row groups
-        if (start === 0 && end === byteLength) full = data;
+        const data = await read(start, end);
         // Avro already has an Icebird cachingResolver.
         if (!target.endsWith(".avro")) remember(key, data);
         return data;

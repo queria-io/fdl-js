@@ -25,6 +25,7 @@ export function transport(
 ) {
   const base = datasetRoot(url);
   // Immutable objects only. Keep the budget local to a single authenticated reader.
+  const manifests = new Map<string, ArrayBuffer>();
   const ranges = new Map<string, ArrayBuffer>();
   const budget = 4 * 1024 * 1024;
   let used = 0;
@@ -39,24 +40,35 @@ export function transport(
     used += data.byteLength;
   }
   async function request(path: string, init: RequestInit = {}) {
+    init.signal?.throwIfAborted();
     const headers = new Headers(init.headers);
     if (token) headers.set("Authorization", "Bearer " + token);
-    return send(scoped(path, base), { ...init, headers, redirect: "manual" });
+    const response = await send(scoped(path, base), { ...init, headers, redirect: "manual" });
+    init.signal?.throwIfAborted();
+    return response;
   }
 
-  async function reader(path: string, length?: number) {
+  async function reader(path: string, length?: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const target = scoped(path, base);
     // Icebird consumes the entire manifest list. Its GET also supplies the size.
-    let full: ArrayBuffer | undefined;
-    if (length === undefined && target.endsWith(".avro")) {
-      const response = await request(target);
+    // Cache completed bytes only. Icebird's cached handles would retain a query's signal.
+    const avro = target.endsWith(".avro");
+    let full = avro ? manifests.get(target) : undefined;
+    if (full && length !== undefined && length !== full.byteLength)
+      throw new FdlError("inconsistent manifest size");
+    if (full) length = full.byteLength;
+    if (length === undefined && avro) {
+      const response = await request(target, { signal });
       if (response.status !== 200)
         throw new FdlError("HTTP " + response.status + " reading manifest");
       full = await response.arrayBuffer();
+      signal?.throwIfAborted();
+      manifests.set(target, full);
       length = full.byteLength;
     }
     if (length === undefined) {
-      const response = await request(target, { method: "HEAD" });
+      const response = await request(target, { method: "HEAD", signal });
       if (!response.ok)
         throw new FdlError("HTTP " + response.status + " reading Iceberg object size");
       const size = response.headers.get("content-length");
@@ -66,13 +78,17 @@ export function transport(
     const byteLength = length;
     if (!Number.isSafeInteger(byteLength) || byteLength < 0)
       throw new FdlError("invalid Iceberg size");
+    const prefix = target + "#" + byteLength + ":";
+    const wholeKey = prefix + "0:" + byteLength;
     async function fetchRange(start: number, end: number) {
       const response = await request(target, {
+        signal,
         headers: { Range: "bytes=" + start + "-" + (end - 1) },
       });
       if (response.status !== 206 && response.status !== 200)
         throw new FdlError("HTTP " + response.status + " reading Iceberg range");
       const data = await response.arrayBuffer();
+      signal?.throwIfAborted();
       if (response.status === 200 && data.byteLength === byteLength) {
         full = data;
         return full.slice(start, end);
@@ -93,6 +109,7 @@ export function transport(
     return {
       byteLength,
       async slice(start: number, end = byteLength) {
+        signal?.throwIfAborted();
         if (
           !Number.isSafeInteger(start) ||
           !Number.isSafeInteger(end) ||
@@ -103,7 +120,14 @@ export function transport(
           throw new FdlError("invalid Iceberg range");
         if (end === start) return new ArrayBuffer(0);
         if (full) return full.slice(start, end);
-        const key = target + "#" + byteLength + ":" + start + ":" + end;
+        const whole = ranges.get(wholeKey);
+        if (whole) {
+          ranges.delete(wholeKey);
+          ranges.set(wholeKey, whole);
+          full = whole;
+          return whole.slice(start, end);
+        }
+        const key = prefix + start + ":" + end;
         const saved = ranges.get(key);
         if (saved) {
           ranges.delete(key);
@@ -111,8 +135,12 @@ export function transport(
           return saved.slice(0);
         }
         const data = await read(start, end);
-        // Avro already has an Icebird cachingResolver.
-        if (!target.endsWith(".avro")) remember(key, data);
+        signal?.throwIfAborted();
+        if (avro && full) manifests.set(target, full);
+        if (!avro) {
+          if (full && byteLength <= budget) remember(wholeKey, full);
+          else remember(key, data);
+        }
         return data;
       },
     };

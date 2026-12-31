@@ -33,6 +33,26 @@ By default each requested range is read separately. To trade extra bytes for few
 
 For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
 
+## Cancel a read
+
+Pass a signal to the operation you want to stop. For example, cancel an old filter selection while keeping the connection open for the next one.
+
+```ts
+const controller = new AbortController();
+const pending = db.query(sql, { signal: controller.signal }).then((result) => result.toArray());
+// In the selection change handler
+controller.abort();
+try {
+  await pending;
+} catch (error) {
+  if (!controller.signal.aborted) throw error;
+}
+```
+
+The query signal remains active through result consumption, including batches, manifests, deletes and Parquet ranges. Forward `init.signal` when injecting a custom fetch. A transport that ignores the signal can continue transferring data. Synchronous decoding can finish before cancellation is observed.
+
+`versions`, `resolve`, `connect`, `connectCatalog`, `describe` and `dependencies` also accept `{ signal }`. A connection signal applies only to setup. For multiple packages, pass it as the second argument to `connect(sources, { signal })` or on an individual source.
+
 ## Join datasets
 
 Pass a map to `connect`. Use a quoted `"alias.namespace.table"` for each table. This example counts municipality codes that have an address record.
@@ -97,7 +117,7 @@ console.log(await versions(url));
 
 Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Select a numeric release (`1.4.2`), a UUIDv7 commit, or a range. Supported ranges include `*`, `^1.4`, `~1.4`, `=1.4.2` and comparisons joined by commas or spaces (`>=1.4.0, <2`). The highest available matching version wins. For example, `^0.3.1` stops before 0.4.0. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
 
-Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods share this request and cache successful reads for the lifetime of the handle. Resolve again to check for updates or withdrawal. Descriptions use `datapackage-<commit>.json`.
+Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods reuse successful reads for the lifetime of the handle. Calls without a signal also share a pending request. Resolve again to check for updates or withdrawal. Descriptions use `datapackage-<commit>.json`.
 
 For a listed release, the SDK checks the SHA-256 of the description bytes against the release entry before parsing JSON. A missing digest or mismatch prevents reading the description. This requires Web Crypto (HTTPS or localhost in browsers). Use a trusted source for the release list. An unlisted commit has no reference hash, so the SDK checks its metadata and exposes `hash` as undefined. The SDK never downloads data files for verification.
 
@@ -131,6 +151,8 @@ console.log(table.metadata.location);
 Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [generic Icebird context experiment](experiments/sql/README.md) remains separate.
 
 Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm test:v2` and `bash test/pack.sh`. The last command installs a packed copy in a temporary directory.
+
+The offline suite checks request counts and response bytes for cold, repeated and changed filters. To check four queries against pinned public datasets, run `pnpm build && node test/live-performance.mjs`. This optional check needs network access. It validates ordered result digests and cold read budgets against the 0.36.0 baseline, then requires zero additional requests on repeat. Connection costs are reported separately. Timings are diagnostic because network latency varies.
 
 ## Staging a release
 

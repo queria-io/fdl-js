@@ -15,6 +15,12 @@ test("increments the highest published counter for this base only", () => {
   assert.equal(releaseVersion("0.10.0", "next", history), "0.10.0-next.12");
   assert.equal(releaseVersion("0.11.0", "next", history), "0.11.0-next.0");
 });
+test("starts a new preview series for the first stable major", () => {
+  const releases = ["0.35.0", "0.36.0-next.0"];
+  assert.equal(releaseVersion("1.0.0", "next", releases), "1.0.0-next.0");
+  releases.push("1.0.0-next.0");
+  assert.equal(releaseVersion("1.0.0", "latest", releases), "1.0.0");
+});
 test("only explicit latest selects the stable version", () => {
   assert.equal(releaseVersion("0.10.0", "latest", history), "0.10.0");
   for (const channel of ["", undefined, "beta"])

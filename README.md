@@ -73,7 +73,7 @@ Only follow dependencies from publishers you trust. To restrict the destination,
 
 ## Resolve a package
 
-Install with `npm install @queria-io/fdl`. Version 0.36.0 removes the low-level readers from 0.35.0. Applications that still use them should pin `npm install --save-exact @queria-io/fdl@0.35.0` before updating dependencies.
+Use `npm install @queria-io/fdl@next` for the published preview and `npm install @queria-io/fdl` for the current stable release. The 1.0 SDK replaces the low-level readers from 0.35.0 with SQL. Applications that still use them should pin `npm install --save-exact @queria-io/fdl@0.35.0` before updating dependencies.
 
 ```ts
 import { resolve, versions } from "@queria-io/fdl";
@@ -124,7 +124,7 @@ console.log(table.metadata.location);
 
 ## Migration and development
 
-Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [generic Icebird context experiment](experiments/sql/README.md) remains separate.
+Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. The SDK version and the dataset format version are independent. The 1.0 SDK reads the v2 package layout described in the [reader design](design/package-reader.md). The [generic Icebird context experiment](experiments/sql/README.md) remains separate.
 
 Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm test:v2` and `bash test/pack.sh`. The last command installs a packed copy in a temporary directory.
 
@@ -134,8 +134,8 @@ Run `Stage npm release` manually from `main`. Enter the base version as `X.Y.Z` 
 
 | Channel | Example base | Version staged |
 | --- | --- | --- |
-| `next` (default) | `0.37.0` | `0.37.0-next.0`, then `0.37.0-next.1` after publication |
-| `latest` (explicit) | `0.37.0` | `0.37.0` |
+| `next` (default) | `1.0.0` | `1.0.0-next.0`, then `1.0.0-next.1` after publication |
+| `latest` (explicit) | `1.0.0` | `1.0.0` |
 
 The base must exceed all published stable versions. Each preview uses one more than the largest published `next.N` for that base. Pending approvals are absent from the published history. Finish or discard a pending stage before requesting another preview of the same base.
 

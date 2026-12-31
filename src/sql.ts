@@ -1,12 +1,11 @@
 import { icebergDataSource } from "icebird";
 import { executeSql, extractTables, parseSql } from "squirreling";
-import { catalogAt } from "./catalog.js";
+import { openCatalog } from "./resolver.js";
 import { exactSource } from "./physical.js";
 import { precisionPlan, withoutZone } from "./precision.js";
 import {
   type Cancellation,
   type Dataset,
-  COMMIT,
   datasetRoot,
   FdlError,
   resolve,
@@ -14,7 +13,7 @@ import {
   type ResolveOptions,
 } from "./repo.js";
 import { wrapResult, type SqlResult } from "./result.js";
-import { transport, type RangeOptions } from "./transport.js";
+import { type RangeOptions } from "./transport.js";
 export type { SqlResult, ColumnData, Columns } from "./result.js";
 
 export type DatasetSource = RangeOptions &
@@ -117,26 +116,6 @@ export async function connectCatalog(url: string, options: RequestOptions & Rang
 }
 
 type Reader = Awaited<ReturnType<typeof openCatalog>>;
-async function openCatalog(url: string, options: RequestOptions & RangeOptions) {
-  const catalogUrl = datasetRoot(url).slice(0, -1);
-  const split = catalogUrl.lastIndexOf("/rest/");
-  const commit = catalogUrl.slice(split + 6);
-  if (split < 0 || !COMMIT.test(commit)) throw new FdlError("expected a pinned /rest/<commit> URL");
-  const root = catalogUrl.slice(0, split + 1);
-  const io = transport(root, options);
-  const load = await catalogAt(catalogUrl, io, options.signal);
-  const resolver = (signal?: AbortSignal) => ({
-    reader(path: string, length?: number) {
-      if (
-        path.endsWith(".avro") &&
-        !new URL(path).href.startsWith(root + "catalog/" + commit + "/")
-      )
-        throw new FdlError("Iceberg manifest outside pinned commit");
-      return io.reader(path, length, signal);
-    },
-  });
-  return { commit, catalogUrl, load, resolver };
-}
 
 function queryWith(route: (ref: string) => { reader: Reader; table: string }): Query["query"] {
   return async (query, { signal } = {}) => {
@@ -145,11 +124,10 @@ function queryWith(route: (ref: string) => { reader: Reader; table: string }): Q
     const statement = parseSql({ query: text });
     const refs = [...new Set(extractTables(statement))].map((ref) => ({ ref, ...route(ref) }));
     const inputs = await Promise.all(
-      refs.map(async ({ ref, reader, table }) => ({
-        ref,
-        metadata: await reader.load(table, signal),
-        resolver: reader.resolver(signal),
-      })),
+      refs.map(async ({ ref, reader, table }) => {
+        const resolver = reader.session(signal);
+        return { ref, metadata: await resolver.load(table), resolver };
+      }),
     );
     signal?.throwIfAborted();
     const plan = precisionPlan(

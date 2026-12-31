@@ -26,7 +26,7 @@ const dir = 'node_modules/@queria-io/fdl'
 const pkg = JSON.parse(readFileSync(dir + '/package.json', 'utf8'))
 assert.deepEqual(Object.keys(pkg.exports), ['.'])
 if (existsSync('run.mjs')) {
-  assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError','FdlError','connect','connectCatalog','resolve','versions'])
+  assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError','FdlError','connect','connectCatalog','icebergResolver','metadataCache','resolve','versions'])
   await import('./run.mjs')
 } else {
   assert.deepEqual(Object.keys(sdk).sort(), ['ExpiredError', 'FdlError', 'resolve', 'versions'])

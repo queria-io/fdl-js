@@ -41,11 +41,15 @@ function pause(match: string, dir?: string) {
   return { controller, signal, fetch, started };
 }
 
-it.each(["/tables/gone", "snap-", "data.avro", "deletes.avro", ".puffin", ".parquet"])(
-  "cancels an in-flight %s without affecting concurrent or later queries",
-  async (match) => {
+it.each(
+  ["/tables/gone", "snap-", "data.avro", "deletes.avro", ".puffin", ".parquet"].flatMap((path) =>
+    [false, true].map((prefetch) => ({ path, prefetch })),
+  ),
+)(
+  "cancels an in-flight $path (prefetch=$prefetch) without affecting concurrent or later queries",
+  async ({ path: match, prefetch }) => {
     const { fetch, controller, signal, started } = pause(match);
-    const db = await connect(root, { fetch, coalesceRanges: true });
+    const db = await connect(root, { fetch, coalesceRanges: true, prefetchMetadata: prefetch });
     const read = async (s?: AbortSignal) => (await db.query(query, { signal: s })).toArray();
     const pending = read(signal);
     await Promise.race([

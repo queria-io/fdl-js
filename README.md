@@ -136,7 +136,23 @@ The publisher has already locked these versions. The SDK reads the pins without 
 
 ## Read a table with an Iceberg client
 
-For example, install Icebird separately and pass the public catalog URL to it.
+Use a pinned catalog URL from `resolve()`. Install Icebird separately to call it directly.
+
+```ts
+import { icebergResolver, resolve } from "@queria-io/fdl";
+import { icebergManifests } from "icebird";
+
+const dataset = await resolve("https://data.queria.io/datasets/queria/reinfolib/", { version: "1.4.2" });
+const resolver = await icebergResolver(dataset.catalogUrl);
+const metadata = await resolver.load("real_estate.land_prices");
+const manifests = await icebergManifests({ metadata, resolver });
+```
+
+The resolver accepts `token`, `fetch` and `signal`. It starts two speculative Avro reads alongside the table request. Set `prefetchMetadata: false` to disable this. SQL connections opt in with `connect(url, { prefetchMetadata: true })`, also per source in a join. Unusual layouts can cost two wasted requests. Large objects can require extra range reads. Iceberg metadata still determines the paths to use.
+
+For an HTTP store with `id`, `text`, `size` and `range`, create one `const wrap = metadataCache()` per access policy and use `wrap(store)` for each request. The ID must uniquely identify the dataset and access scope. Ranges must stop at EOF. Only completed table definitions and Avro bytes are reused, for up to 30 seconds, 16 entries and 256 KiB per entry. An unidentified store passes through unchanged. Do not share private caches between users.
+
+Alternatively pass the public catalog URL directly to Icebird.
 
 ```ts
 import { restCatalogConnect, restCatalogLoadTable } from "icebird";

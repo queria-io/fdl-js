@@ -21,4 +21,10 @@ A listed version requires only the release list and REST configuration to connec
 
 Squirreling parses SQL and identifies tables. The SDK loads their REST metadata concurrently, checks the pinned catalog location and shares an Avro cache per connection. Icebird supplies the table sources to Squirreling. For exact decimal and timestamp comparisons the SDK uses Iceberg manifests and deletion information with Hyparquet to preserve integer values before conversion. This path lacks predicate pruning. It takes a single SELECT, and a join only ON a condition with named columns, where each exact column name belongs to one of the joined tables. A timestamp that the outermost SELECT only lists stays on the Icebird path, since both paths return the same Date. Unsupported arithmetic and aggregates on exact columns fail. Timestamp projection into Date loses sub-millisecond precision.
 
-[Runtime checks](../test/v2/README.md) cover two releases, a join, deletes and an empty schema-bearing table. Multiple independent catalogs remain experimental.
+[Runtime checks](../test/v2/README.md) cover two releases, a join, deletes and an empty schema-bearing table.
+
+## Cross-package SQL
+
+`connect({ alias: source })` fixes a commit for every source at connection time. The connection exposes those handles in `datasets`. These snapshots are independent. To reproduce a coordinated release, select the direct pins of one trusted parent using `{ from: parent, dependency: name }`. Match the upstream release by commit, version, declared hash and ID when present. No recursive traversal or fallback to latest occurs.
+
+The router validates aliases before table reads. Each table uses its own catalog, authentication, dataset boundary and Avro cache. Reusing one source object shares a reader. A dependency requires a matching `trustedRoot` before receiving a custom fetch or token. SQL runs locally in a single Squirreling plan with the same exact comparison checks as single-package queries.

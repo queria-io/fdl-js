@@ -4,6 +4,7 @@ import { catalogAt } from "./catalog.js";
 import { exactSource } from "./physical.js";
 import { precisionPlan, withoutZone } from "./precision.js";
 import {
+  type Dataset,
   COMMIT,
   datasetRoot,
   FdlError,
@@ -15,15 +16,95 @@ import { wrapResult, type SqlResult } from "./result.js";
 import { transport } from "./transport.js";
 export type { SqlResult, ColumnData, Columns } from "./result.js";
 
-/** Pin a package version for the lifetime of this read-only connection. */
-export async function connect(url: string, options: ResolveOptions = {}) {
-  const dataset = await resolve(url, options);
-  const sql = await connectCatalog(dataset.catalogUrl, options);
-  return { ...dataset, query: sql.query };
+export type DatasetSource =
+  | ({ url: string } & ResolveOptions)
+  | ({ from: Dataset; dependency: string; trustedRoot?: string } & RequestOptions);
+
+type Query = { query(sql: string, options?: { signal?: AbortSignal }): Promise<SqlResult> };
+export type Connection = Dataset & Query;
+export type MultiConnection = Query & { readonly datasets: Readonly<Record<string, Dataset>> };
+
+async function pin(source: DatasetSource): Promise<Dataset> {
+  if (!("from" in source)) return resolve(source.url, source);
+  const { from, dependency, trustedRoot, token, fetch } = source;
+  const pins = await from.dependencies();
+  const entry = Object.hasOwn(pins, dependency) ? pins[dependency] : undefined;
+  if (!entry) throw new FdlError("Unknown dependency " + dependency);
+  if (!entry.catalogUrl) throw new FdlError("Local dependency has no HTTP catalog: " + dependency);
+  if (
+    trustedRoot !== undefined
+      ? datasetRoot(trustedRoot) !== entry.url
+      : token !== undefined || fetch !== undefined
+  )
+    throw new FdlError("Expected matching trustedRoot for " + dependency);
+  const dataset = await resolve(entry.url, { version: entry.commit, token, fetch });
+  if (
+    dataset.version !== entry.version ||
+    dataset.hash !== entry.hash ||
+    (dataset.id !== undefined && dataset.id !== entry.id)
+  )
+    throw new FdlError("Dependency pin mismatch: " + dependency);
+  return dataset;
+}
+
+async function open(source: DatasetSource) {
+  const dataset = await pin(source);
+  const reader = await openCatalog(dataset.catalogUrl, source);
+  return { dataset, reader };
+}
+
+/** Each connection fixes all its snapshots before the first query. */
+export function connect(url: string, options?: ResolveOptions): Promise<Connection>;
+export function connect(sources: Readonly<Record<string, DatasetSource>>): Promise<MultiConnection>;
+export async function connect(
+  input: string | Readonly<Record<string, DatasetSource>>,
+  options: ResolveOptions = {},
+): Promise<Connection | MultiConnection> {
+  if (typeof input === "string") {
+    const dataset = await resolve(input, options);
+    const sql = await connectCatalog(dataset.catalogUrl, options);
+    return { ...dataset, query: sql.query };
+  }
+  const entries = Object.entries(input);
+  if (!entries.length || entries.some(([alias]) => !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(alias)))
+    throw new FdlError("Expected one or more valid dataset aliases");
+  const opened = new Map<DatasetSource, ReturnType<typeof open>>();
+  const datasets: Record<string, Dataset> = Object.create(null);
+  const readers = new Map<string, Reader>();
+  await Promise.all(
+    entries.map(async ([alias, source]) => {
+      const pending = opened.get(source) ?? open(source);
+      opened.set(source, pending);
+      const { dataset, reader } = await pending;
+      datasets[alias] = dataset;
+      readers.set(alias, reader);
+    }),
+  );
+  return {
+    datasets: Object.freeze(datasets),
+    query: queryWith((ref) => {
+      const [alias, ...parts] = ref.split(".");
+      const reader = readers.get(alias);
+      if (!reader) throw new FdlError("Unknown dataset alias " + alias);
+      if (parts.length < 2 || parts.some((part) => !part || /[\\/?#]/.test(part)))
+        throw new FdlError('Expected "alias.namespace.table", got ' + ref);
+      return { reader, table: parts.join(".") };
+    }),
+  };
 }
 
 /** Use a pinned FDL REST endpoint without reading package metadata. */
 export async function connectCatalog(url: string, options: RequestOptions = {}) {
+  const reader = await openCatalog(url, options);
+  return {
+    commit: reader.commit,
+    catalogUrl: reader.catalogUrl,
+    query: queryWith((table) => ({ reader, table })),
+  };
+}
+
+type Reader = Awaited<ReturnType<typeof openCatalog>>;
+async function openCatalog(url: string, options: RequestOptions) {
   const catalogUrl = datasetRoot(url).slice(0, -1);
   const split = catalogUrl.lastIndexOf("/rest/");
   const commit = catalogUrl.slice(split + 6);
@@ -42,40 +123,45 @@ export async function connectCatalog(url: string, options: RequestOptions = {}) 
       return (path.endsWith(".avro") ? avro : io).reader(path, length);
     },
   };
-  return {
-    commit,
-    catalogUrl,
-    async query(query: string, { signal }: { signal?: AbortSignal } = {}): Promise<SqlResult> {
-      signal?.throwIfAborted();
-      const text = withoutZone(query);
-      const statement = parseSql({ query: text });
-      const inputs = await Promise.all(
-        extractTables(statement).map(async (ref) => ({ ref, metadata: await load(ref, signal) })),
-      );
-      signal?.throwIfAborted();
-      const plan = precisionPlan(
-        text,
-        statement,
-        inputs.map((i) => i.metadata),
-      );
-      const tables = Object.fromEntries(
-        await Promise.all(
-          inputs.map(async ({ ref, metadata }) => {
-            const source = plan.exact
-              ? exactSource(metadata, resolver)
-              : await icebergDataSource({
-                  tableUrl: metadata.location,
-                  metadata,
-                  resolver,
-                });
-            return [ref, source] satisfies [string, typeof source];
-          }),
-        ),
-      );
-      signal?.throwIfAborted();
-      return wrapResult(
-        plan.project(executeSql({ tables, query: plan.rewritten ?? statement, signal })),
-      );
-    },
+  return { commit, catalogUrl, load, resolver };
+}
+
+function queryWith(route: (ref: string) => { reader: Reader; table: string }): Query["query"] {
+  return async (query, { signal } = {}) => {
+    signal?.throwIfAborted();
+    const text = withoutZone(query);
+    const statement = parseSql({ query: text });
+    const refs = [...new Set(extractTables(statement))].map((ref) => ({ ref, ...route(ref) }));
+    const inputs = await Promise.all(
+      refs.map(async ({ ref, reader, table }) => ({
+        ref,
+        metadata: await reader.load(table, signal),
+        resolver: reader.resolver,
+      })),
+    );
+    signal?.throwIfAborted();
+    const plan = precisionPlan(
+      text,
+      statement,
+      inputs.map((i) => i.metadata),
+    );
+    const tables = Object.fromEntries(
+      await Promise.all(
+        inputs.map(async ({ ref, metadata, resolver }) => {
+          const source = plan.exact
+            ? exactSource(metadata, resolver)
+            : await icebergDataSource({
+                tableUrl: metadata.location,
+                metadata,
+                resolver,
+              });
+          return [ref, source] satisfies [string, typeof source];
+        }),
+      ),
+    );
+    signal?.throwIfAborted();
+    return wrapResult(
+      plan.project(executeSql({ tables, query: plan.rewritten ?? statement, signal })),
+    );
   };
 }

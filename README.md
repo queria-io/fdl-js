@@ -4,7 +4,7 @@ Resolve an [FDL](https://github.com/queria-io/fdl) package version and its direc
 
 ## Resolve a package
 
-This branch targets `0.36.0-next.0`. After preview publication, install with `npm install @queria-io/fdl@next`.
+Install with `npm install @queria-io/fdl`. Version 0.36.0 removes the low-level readers from 0.35.0. Applications that still use them should pin `npm install --save-exact @queria-io/fdl@0.35.0` before updating dependencies.
 
 ```ts
 import { resolve, versions } from "@queria-io/fdl";
@@ -57,6 +57,6 @@ For private packages, pass `{ token, fetch }` to `resolve()` as needed. The fetc
 
 ## Migration and development
 
-The preview exports only the root entry point. Replace the former SQL subpath or low-level readers with a separate Iceberg client. Precision, filters, deletion handling and result formats depend on that client. Validate decimal and timestamp behavior before migrating. SQL OFFSET does not identify physical row positions. Keep position indexes tied to their exact snapshot and data files.
+Version 0.36.0 exports only the root entry point. Replace the former SQL subpath or low-level readers with a separate Iceberg client. Precision, filters, deletion handling and result formats depend on that client. Validate decimal and timestamp behavior before migrating. SQL OFFSET does not identify physical row positions. Keep position indexes tied to their exact snapshot and data files.
 
-Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`. The manual preview workflow stages only `0.36.0-next.N` with the npm tag `next`.
+Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test:sdk` and `pnpm build`. Run `pnpm test:sql` for the repository-only experiment in `experiments/sql`. The full suite runs with `pnpm test`. The manual release workflow stages `0.36.0` with the npm tag `latest`. A maintainer approves publication separately on npm.

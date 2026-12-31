@@ -28,3 +28,7 @@ Squirreling parses SQL and identifies tables. The SDK loads their REST metadata 
 `connect({ alias: source })` fixes a commit for every source at connection time. The connection exposes those handles in `datasets`. These snapshots are independent. To reproduce a coordinated release, select the direct pins of one trusted parent using `{ from: parent, dependency: name }`. Match the upstream release by commit, version, declared hash and ID when present. No recursive traversal or fallback to latest occurs.
 
 The router validates aliases before table reads. Each table uses its own catalog, authentication, dataset boundary and Avro cache. Reusing one source object shares a reader. A dependency requires a matching `trustedRoot` before receiving a custom fetch or token. SQL runs locally in a single Squirreling plan with the same exact comparison checks as single-package queries.
+
+## Repeated reads
+
+Each pinned catalog keeps validated table metadata and Icebird's Avro cache. One GET supplies both the bytes and length of a manifest list of unknown size. A separate least-recently-used cache keeps at most 4 MiB and 1,024 non-Avro ranges per reader. Keys include the scoped URL, file size and exact byte interval. Readers copy the bytes before reuse. Failures and oversized ranges do not enter the cache. SQL runs on every call, including after a filter change. Concurrent misses can still issue separate requests.

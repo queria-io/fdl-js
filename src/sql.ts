@@ -50,23 +50,23 @@ async function pin(source: DatasetSource): Promise<Dataset> {
   )
     throw new FdlError("Expected matching trustedRoot for " + dependency);
   const dataset = await resolve(entry.url, { version: entry.commit, token, fetch, signal });
-  if (
-    dataset.version !== entry.version ||
-    dataset.hash !== entry.hash ||
-    (dataset.id !== undefined && dataset.id !== entry.id)
-  )
+  if (dataset.version !== entry.version || dataset.hash !== entry.hash || dataset.id !== entry.id)
     throw new FdlError("Dependency pin mismatch: " + dependency);
   return dataset;
 }
 
 async function open(source: DatasetSource, expected?: ProjectPin) {
   const dataset = await pin(source);
-  if (expected) await verifyPin(dataset, expected, source);
+  if (expected) verifyPin(dataset, expected);
+  const description = await dataset.describe(source);
+  if (!description.resources.some((r) => r.type === "table")) return { dataset };
   const reader = await openCatalog(dataset.catalogUrl, source);
-  return {
-    dataset: expected && !dataset.id ? { ...dataset, id: expected.id } : dataset,
-    reader: { ...reader, sort: sortCache(source.sortCacheBytes) },
-  };
+  return { dataset, reader: { ...reader, sort: sortCache(source.sortCacheBytes) } };
+}
+
+function requireTables(reader: Reader | undefined) {
+  if (!reader) throw new FdlError("Package has no tables");
+  return reader;
 }
 
 /** Each connection fixes all its snapshots before the first query. */
@@ -83,9 +83,8 @@ export async function connect(
   options: ResolveOptions & RangeOptions & SortOptions = {},
 ): Promise<Connection | MultiConnection> {
   if (typeof input === "string") {
-    const dataset = await resolve(input, options);
-    const sql = await connectCatalog(dataset.catalogUrl, options);
-    return { ...dataset, query: sql.query };
+    const { dataset, reader } = await open({ ...options, url: input });
+    return { ...dataset, query: queryWith((table) => ({ reader: requireTables(reader), table })) };
   }
   let pins: Map<string, ProjectPin> | undefined;
   if (isProject(input)) {
@@ -98,7 +97,7 @@ export async function connect(
     throw new FdlError("Expected one or more valid dataset aliases");
   const opened = new Map<DatasetSource | string, ReturnType<typeof open>>();
   const datasets: Record<string, Dataset> = Object.create(null);
-  const readers = new Map<string, Reader>();
+  const readers = new Map<string, Reader | undefined>();
   await Promise.all(
     entries.map(async ([alias, inputSource]) => {
       let pending = opened.get(inputSource);
@@ -130,10 +129,10 @@ export async function connect(
     query: queryWith((ref) => {
       const [alias, ...parts] = ref.split(".");
       const reader = readers.get(alias);
-      if (!reader) throw new FdlError("Unknown dataset alias " + alias);
+      if (!readers.has(alias)) throw new FdlError("Unknown dataset alias " + alias);
       if (parts.length < 2 || parts.some((part) => !part || /[\\/?#]/.test(part)))
         throw new FdlError('Expected "alias.namespace.table", got ' + ref);
-      return { reader, table: parts.join(".") };
+      return { reader: requireTables(reader), table: parts.join(".") };
     }),
   };
 }

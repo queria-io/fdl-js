@@ -37,7 +37,7 @@ def generate(root, binary, output):
     cli("host", "add", site, "--url", "https://example.org/lake/")
     source = work / "datapackage.json"
     doc = json.loads(source.read_text())
-    doc["fdl:ducklake"] = {"catalog": "metadata.db", "path": "tables/"}
+    cli("config", "ducklake", "metadata.db", "--path", "tables/")
     doc["licenses"] = ["CC0-1.0"]
     source.write_text(json.dumps(doc))
     queries = [{"sql": sql} for sql in QUERIES]

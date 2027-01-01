@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { connect, FdlError } from "../src/index.js";
@@ -8,7 +7,7 @@ const data = (key: string) => readFileSync(new URL("./fixture/rest-repo/" + key,
 const list = JSON.parse(data("datapackage.json").toString());
 const pin = (index: number) => {
   const row = list.resources[index];
-  const version = row["fdl:version"];
+  const version = row.name;
   return {
     id: list.id,
     version,
@@ -72,23 +71,14 @@ it("pins a name even when a newer release meets the same condition", async () =>
   expect((await connect({ package: pkg, lock })).datasets.demo.version).toBe("1.0.0");
 });
 
-it("checks legacy fdl:id on the hash-verified manifest when the list omits id", async () => {
-  const row = list.resources[0];
-  const path = "commits/" + history.commit + ".json";
-  const manifest = JSON.parse(data(row.path).toString());
-  delete manifest.id;
-  manifest["fdl:id"] = history.id;
-  manifest.$schema = "https://fdl.queria.io/profiles/2/datapackage.json";
-  const bytes = Buffer.from(JSON.stringify(manifest));
-  const hash = "sha256:" + createHash("sha256").update(bytes).digest("hex");
-  serve({
-    "datapackage.json": Buffer.from(JSON.stringify({ resources: [{ ...row, path, hash }] })),
-    [path]: bytes,
+it("requires an ID in the index even when the description has one", async () => {
+  const fetch = serve({
+    "datapackage.json": Buffer.from(JSON.stringify({ ...list, id: undefined })),
   });
-  const lock = { lockfileVersion: 2, dependencies: { demo: { ...history, hash } } };
-  expect((await connect({ lock })).datasets.demo.id).toBe(history.id);
-  lock.dependencies.demo.id = history.commit;
-  await expect(connect({ lock })).rejects.toThrow(/ID mismatch/);
+  await expect(
+    connect({ lock: { lockfileVersion: 2, dependencies: { history } } }),
+  ).rejects.toThrow(/dataset ID/);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("checks all inputs before requests and never treats project data as fetch options", async () => {
@@ -135,7 +125,7 @@ it("rejects modified pins, description bytes and retired releases before any cat
   await expect(connect({ lock: one })).rejects.toThrow(/SHA-256/);
   serve({
     "datapackage.json": Buffer.from(
-      JSON.stringify({ resources: [{ ...row, "fdl:expired": "yesterday" }] }),
+      JSON.stringify({ ...list, resources: [{ ...row, "fdl:expired": "2027-01-01T00:00:00Z" }] }),
     ),
   });
   await expect(connect({ lock: one })).rejects.toThrow(/expired/);

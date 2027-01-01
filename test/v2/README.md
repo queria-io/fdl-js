@@ -25,11 +25,11 @@ Check for HTTP 200, ok=true and 20 comparisons. Stop Wrangler with x. Use --loca
 | Existing latest after update, explicit version, commit, direct catalog | 1.0.0 | North 40, South 20 |
 | Newly opened latest | 1.0.1 | South 20, West 15 |
 
-The full sales scans exclude ID 2, then IDs 1 and 2. The empty table retains column n. A missing table must fail. Chromium 160, local workerd and a Cloudflare remote preview each matched all 20 comparisons with 122 injected fetch calls. The fixture serves HEAD and byte ranges in memory. These counts do not measure external HTTP traffic, CDN latency, CORS or production authentication.
+The full sales scans exclude ID 2, then IDs 1 and 2. The empty table retains column n. A missing table must fail. The current Node fixture matches 20 comparisons with 81 injected fetch calls. The fixture serves HEAD and byte ranges in memory. These counts do not measure external HTTP traffic, CDN latency, CORS or production authentication.
 
 ## Regenerate the fixture
 
-Build the [FDL CLI](https://github.com/queria-io/fdl/tree/bea8517e5285ec9e9eaf29c6c7d89900b48b76d4) and install DuckLake and Iceberg extensions for DuckDB 2.0.1. Choose an output directory that does not exist.
+Install the [FDL CLI with single-field release numbers](https://github.com/queria-io/fdl/pull/273) and install DuckLake and Iceberg extensions for DuckDB 2.0.1. Choose an output directory that does not exist.
 
 ```sh
 uv run --no-project --with duckdb==2.0.1 python test/v2/generate.py /path/to/fdl /fresh/output

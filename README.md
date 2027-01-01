@@ -4,6 +4,12 @@
 
 Run read-only SQL on versioned [FDL](https://github.com/queria-io/fdl) datasets from Node.js, browsers or Cloudflare Workers. Icebird reads Iceberg tables and Squirreling runs SQL in JavaScript. No database server or DuckDB-Wasm is required.
 
+## Package format for this branch
+
+Use published packages with a root `id` and `name`, and release numbers in `resources[].name` only. See [the CLI format](https://github.com/queria-io/fdl/pull/273). The public URL examples for 0.37.1 below require that older SDK until the host has migrated.
+
+`resolve()` reads the release list. `connect()` also downloads and verifies the pinned description before opening a catalog. A package of files or dependencies alone has no REST requirement. For an example without any network requests, run `pnpm test:v2` with the [bundled packages](test/v2/README.md).
+
 ## Open packages by name (development build)
 
 The development build accepts `await connect("queria/calendar@1.2.1")` and `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })`. Package names go to Queria by default. For private hosts, pass `{ registry: "https://example.org/packages/" }` as the second argument. Direct URLs always use their own host. The examples below use published 0.37.1 with URLs.
@@ -74,7 +80,7 @@ console.log(await result.toArray());
 ```
 
 - `resolve` returns metadata including the commit, version and catalog URL. For a listed release it reads only `datapackage.json`. It does not probe the catalog.
-- `version` accepts a release number, UUIDv7 commit or range. The highest available match wins. Ranges support `*`, `^`, `~`, `=` and comparisons separated by commas or spaces. An explicitly selected expired or withdrawn release throws `ExpiredError`. An unlisted commit needs a readable description and has no release version or reference hash.
+- `version` accepts a release number, UUIDv7 commit or range. The highest available match wins. Ranges support `*`, `^`, `~`, `=` and comparisons separated by commas or spaces. An explicitly selected expired release throws `ExpiredError`. A commit must appear in the release list.
 - `versions` lists releases in catalog order, including unavailable ones. `connectCatalog` opens a trusted URL ending in `/rest/<commit>` directly, bypassing release status and package hash checks.
 
 ## Join two datasets
@@ -116,9 +122,7 @@ Use the logical name from the published manifest. A package can contain just a m
 
 On a resolved dataset, `describe()` reads the pinned package description and `dependencies()` lists direct pins by local name. Both reuse successful reads. For listed releases the SDK verifies the description's SHA-256 against the trusted release entry using Web Crypto. This check covers only the fetched description. It does not verify Parquet files or recursively fetch dependencies.
 
-For a trusted parent, a source entry may contain `from` (the resolved parent or a single-package connection) and `dependency` (its local name) in place of `url`. Only selected HTTP(S) pins are opened. The upstream release must match the recorded commit, version, declared hash and dataset ID when available. Local file pins cannot be opened. Parent credentials are never inherited. When passing a token or custom fetch for a dependency, set `trustedRoot` to the exact expected dataset root.
-
-Some older releases, including the example above for `lg_code` 1.2.0, serve SQL data but lack the `datapackage-<commit>.json` path expected by SDK 0.37.1. If the description returns 404, specify each dataset URL explicitly as in the join above.
+For a trusted parent, a source entry may contain `from` (the resolved parent or a single-package connection) and `dependency` (its local name) in place of `url`. Only selected HTTP(S) pins are opened. The upstream release must match the recorded commit, version, declared hash and dataset ID. Local file pins cannot be opened. Parent credentials are never inherited. When passing a token or custom fetch for a dependency, set `trustedRoot` to the exact expected dataset root.
 
 ## Choose a result format
 

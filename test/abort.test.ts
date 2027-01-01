@@ -87,7 +87,7 @@ it("scopes cancellation to the individual operation", async () => {
   const controller = new AbortController();
   const signal = controller.signal;
   const db = await connect(root, { fetch, signal });
-  expect(fetch.mock.calls.map((c) => c[1]?.signal)).toEqual([signal, signal]);
+  expect(fetch.mock.calls.map((c) => c[1]?.signal)).toEqual([signal, signal, signal]);
   controller.abort(reason);
   expect(await (await db.query(query)).toArray()).toHaveLength(5);
   const count = fetch.mock.calls.length;

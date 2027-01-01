@@ -20,14 +20,16 @@ const pin = {
 async function parent(overrides: Partial<Dependency> = {}) {
   const manifest = {
     ...JSON.parse(bytes("rest-repo", release.path).toString()),
-    "fdl:dependencies": [{ ...pin, ...overrides }],
+    dependencies: [{ ...pin, ...overrides }],
   };
   const hash = "sha256:" + createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
   return resolve("https://parent.example/", {
     token: "parent",
     fetch: async (path) =>
       Response.json(
-        path.endsWith("datapackage.json") ? { resources: [{ ...release, hash }] } : manifest,
+        path.endsWith("datapackage.json")
+          ? { ...list, resources: [{ ...release, hash }] }
+          : manifest,
       ),
   });
 }
@@ -119,7 +121,7 @@ it("checks aliases before table reads and reuses identical sources", async () =>
   await expect(connect({})).rejects.toThrow(/alias/);
   await expect(connect({ "bad.name": source })).rejects.toThrow(/alias/);
   const db = await connect({ a: source, b: source });
-  expect(source.fetch).toHaveBeenCalledTimes(2);
+  expect(source.fetch).toHaveBeenCalledTimes(3);
   for (const ref of ["a.town", "a..town", "missing.geo.town", "constructor.geo.town"])
     await expect(
       db.query('SELECT * FROM "a.geo.town" JOIN "' + ref + '" ON true'),
@@ -127,12 +129,14 @@ it("checks aliases before table reads and reuses identical sources", async () =>
   await expect(
     db.query('SELECT * FROM "a.geo.town"', { signal: AbortSignal.abort() }),
   ).rejects.toThrow();
-  expect(source.fetch).toHaveBeenCalledTimes(2);
+  expect(source.fetch).toHaveBeenCalledTimes(3);
 });
 
 it("opens named sources with scoped registries and disallows names in dependency pins", async () => {
   const fetch = vi.fn(async (path: string) =>
-    Response.json(path.endsWith("datapackage.json") ? list : {}),
+    path.endsWith(".json")
+      ? new Response(Uint8Array.from(bytes("rest-repo", path.split("/").at(-1)!)))
+      : Response.json({}),
   );
   vi.stubGlobal("fetch", fetch);
   try {

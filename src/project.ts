@@ -8,7 +8,6 @@ import {
   matches,
   numbers,
   packageRoot,
-  type Cancellation,
   type Dataset,
 } from "./repo.js";
 
@@ -157,15 +156,12 @@ export function projectSources(input: ProjectInput): ProjectSources {
   return { sources, pins };
 }
 
-export async function verifyPin(dataset: Dataset, pin: ProjectPin, options: Cancellation) {
+export function verifyPin(dataset: Dataset, pin: ProjectPin) {
   if (
     dataset.version !== pin.version ||
     dataset.commit !== pin.commit ||
     dataset.hash !== pin.hash ||
-    (dataset.id !== undefined && dataset.id !== pin.id)
+    dataset.id !== pin.id
   )
     throw new FdlError("Lock pin mismatch");
-  const manifest = await dataset.describe(options);
-  if ((dataset.id ?? manifest.id ?? manifest["fdl:id"]) !== pin.id)
-    throw new FdlError("Lock dataset ID mismatch");
 }

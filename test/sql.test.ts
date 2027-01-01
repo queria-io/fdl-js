@@ -33,7 +33,11 @@ it("pins the version and reuses config and Avro across authenticated queries", a
   const keys = serve();
   const db = await connect(root, { version: "^2", token: "test" });
   expect(db.version).toBe("2.0.1");
-  expect(keys).toEqual(["datapackage.json", "rest/" + db.commit + "/v1/config"]);
+  expect(keys).toEqual([
+    "datapackage.json",
+    "datapackage-" + db.commit + ".json",
+    "rest/" + db.commit + "/v1/config",
+  ]);
   const sql = 'SELECT i FROM "main.gone" ORDER BY i';
   expect((await (await db.query(sql)).toArray()).map((r) => Number(r.i))).toEqual([5, 6, 7, 8, 9]);
   expect(keys.some((k) => k.endsWith(".puffin"))).toBe(true);
@@ -42,7 +46,10 @@ it("pins the version and reuses config and Avro across authenticated queries", a
   const result = await db.query('SELECT i FROM "main.gone" WHERE i >= 8');
   expect([...(await result.toColumns()).columns.i!.values]).toEqual([8n, 9n]);
   expect(keys.slice(before).some((k) => k.endsWith(".avro"))).toBe(false);
-  expect(keys.filter((k) => k.startsWith("datapackage"))).toEqual(["datapackage.json"]);
+  expect(keys.filter((k) => k.startsWith("datapackage"))).toEqual([
+    "datapackage.json",
+    "datapackage-" + db.commit + ".json",
+  ]);
   expect((await db.describe())["fdl:commit"]).toBe(db.commit);
 });
 it("handles historical snapshots, empty tables and schema evolution", async () => {
@@ -80,7 +87,7 @@ it("rejects out-of-scope manifest URLs before sending the token", async () => {
   );
   const db = await connect(root, { token: "test" });
   await expect(db.query('SELECT i FROM "main.gone"')).rejects.toThrow(FdlError);
-  expect(keys).toHaveLength(3);
+  expect(keys).toHaveLength(4);
 });
 it("does not execute writes or start an aborted query", async () => {
   const keys = serve();
@@ -89,7 +96,7 @@ it("does not execute writes or start an aborted query", async () => {
   await expect(
     db.query('SELECT i FROM "main.gone"', { signal: AbortSignal.abort() }),
   ).rejects.toThrow();
-  expect(keys).toHaveLength(2);
+  expect(keys).toHaveLength(3);
 });
 
 it("joins two tables from the same commit with position deletes applied", async () => {
@@ -249,7 +256,10 @@ it("returns the same exact columns and dates through both vector outputs", async
   for await (const batch of (await db.query(sql)).batches()) batches.push(batch);
   expect(batches).toEqual([columns]);
   expect(keys.some((k) => k.endsWith(".puffin"))).toBe(true);
-  expect(keys.filter((k) => k.endsWith(".json"))).toEqual(["datapackage.json"]);
+  expect(keys.filter((k) => k.endsWith(".json"))).toEqual([
+    "datapackage.json",
+    "datapackage-" + db.commit + ".json",
+  ]);
 });
 it("lists a timestamp without the exact path, also across a join", async () => {
   const stamps = fixture.map(({ id, stamp }) => ({ id, stamp }));

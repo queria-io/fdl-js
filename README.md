@@ -99,6 +99,17 @@ console.log(await result.toArray());
 
 Aliases are case-sensitive. Use ASCII letters, digits and underscores, starting with a letter or underscore. Quote each `"alias.schema.table"` as one name. Sources open concurrently. Reusing the same source object shares its reader. SQL reads only the tables it references.
 
+### Read a named file (development build)
+
+```js
+import { resolve } from "@queria-io/fdl";
+
+const pkg = await resolve("https://example.org/analysis/", { version: "1.0.0" });
+const yaml = await pkg.resource("population").text();
+```
+
+Use the logical name from the published manifest. A package can contain just a model and pinned dependencies. No catalog request is needed for the model. Each call downloads the entire file and verifies its length and SHA-256 using Web Crypto. Choose `bytes()` for binary files, `text()` for UTF-8, or `json()` for JSON. All three accept `{ signal }`. Validate the content before using it to generate SQL.
+
 ### Use a package's direct dependencies
 
 On a resolved dataset, `describe()` reads the pinned package description and `dependencies()` lists direct pins by local name. Both reuse successful reads. For listed releases the SDK verifies the description's SHA-256 against the trusted release entry using Web Crypto. This check covers only the fetched description. It does not verify Parquet files or recursively fetch dependencies.

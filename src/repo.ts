@@ -11,6 +11,13 @@ export type Resource = {
   [key: string]: unknown;
 };
 
+/** A file pinned to the resolved commit. Each read verifies its size and digest. */
+export type FileResource = {
+  bytes(options?: Cancellation): Promise<Uint8Array>;
+  text(options?: Cancellation): Promise<string>;
+  json(options?: Cancellation): Promise<unknown>;
+};
+
 export type Manifest = {
   $schema: string;
   id?: string;
@@ -76,6 +83,8 @@ export type Dataset = {
   readonly hash?: string;
   /** Derived Iceberg REST endpoint. No connectivity probe is made. */
   readonly catalogUrl: string;
+  /** Open a file by logical name. No request is made until the first read. */
+  resource(name: string): FileResource;
   /** Read the package description separately from table data. */
   describe(options?: Cancellation): Promise<Manifest>;
   /** Read direct pins without connecting to any upstream host. */
@@ -336,12 +345,12 @@ export async function versions(
   }));
 }
 
-async function verify(bytes: ArrayBuffer, expected: string) {
+async function verify(bytes: ArrayBuffer, expected: string, kind = "manifest") {
   if (!globalThis.crypto?.subtle)
-    throw new FdlError("Web Crypto is required to verify a published manifest");
+    throw new FdlError(`Web Crypto is required to verify a published ${kind}`);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const hex = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
-  if ("sha256:" + hex !== expected) throw new FdlError("manifest SHA-256 mismatch");
+  if ("sha256:" + hex !== expected) throw new FdlError(`${kind} SHA-256 mismatch`);
 }
 
 /** Resolve a version once. A published version needs just the version list. */
@@ -405,6 +414,41 @@ export async function resolve(ref: string, options: ResolveOptions = {}): Promis
     cached = manifest;
     return manifest;
   }
+
+  function resource(name: string): FileResource {
+    async function bytes({ signal }: Cancellation = {}) {
+      const manifest = await description({ signal });
+      const matches = manifest.resources.filter((item) => item.name === name);
+      if (!matches.length) throw new FdlError(`unknown resource: ${name}`);
+      if (matches.length !== 1) throw new FdlError(`ambiguous resource: ${name}`);
+      const { type, path, hash, bytes: size } = matches[0]!;
+      // Never send package credentials to a location chosen by a descriptor.
+      if (
+        type !== undefined ||
+        typeof hash !== "string" ||
+        !HASH.test(hash) ||
+        path !== "assets/" + hash.slice(7) ||
+        typeof size !== "number" ||
+        !Number.isSafeInteger(size) ||
+        size < 0
+      )
+        throw new FdlError(`invalid file resource: ${name}`);
+      signal?.throwIfAborted();
+      const response = await request(root + path, authInit(token, signal));
+      if (response.status !== 200) throw new FdlError(`resource ${name}: HTTP ${response.status}`);
+      const body = await response.arrayBuffer();
+      signal?.throwIfAborted();
+      if (body.byteLength !== size) throw new FdlError(`resource size mismatch: ${name}`);
+      await verify(body, hash, "resource");
+      signal?.throwIfAborted();
+      return new Uint8Array(body);
+    }
+    async function text(options?: Cancellation) {
+      return new TextDecoder("utf-8", { fatal: true }).decode(await bytes(options));
+    }
+    return { bytes, text, json: async (options) => JSON.parse(await text(options)) as unknown };
+  }
+
   const unpublished = entry ? undefined : await description(options);
   return {
     id: id ?? unpublished?.id,
@@ -413,6 +457,7 @@ export async function resolve(ref: string, options: ResolveOptions = {}): Promis
     version: entry?.["fdl:version"],
     commit,
     catalogUrl: catalogUrl(root, commit),
+    resource,
     describe: async (opts) => structuredClone(await description(opts)),
     dependencies: async (opts) => dependencies(await description(opts)),
   };

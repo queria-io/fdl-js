@@ -10,6 +10,7 @@ export {
   type Dependency,
   type Manifest,
   type Resource,
+  type FileResource,
   FdlError,
   ExpiredError,
 } from "./repo.js";

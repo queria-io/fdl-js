@@ -1,0 +1,154 @@
+import {
+  COMMIT,
+  HASH,
+  UUID,
+  datasetRoot,
+  FdlError,
+  isRecord,
+  matches,
+  numbers,
+  packageRoot,
+  type Cancellation,
+  type Dataset,
+} from "./repo.js";
+
+// JSON imports widen lockfileVersion to number. Validate at the boundary before any fetch.
+type Document = Readonly<Record<string, unknown>>;
+export type ProjectInput = (
+  | { package: Document; lock?: Document }
+  | { lock: Document; package?: Document }
+) & {
+  /** Open only these aliases. All declarations and lock entries are still validated locally. */
+  only?: readonly string[];
+};
+
+export function isProject(input: object): input is ProjectInput {
+  // Keep ordinary sources with aliases named "lock" or "package" working.
+  return Object.entries(input).some(
+    ([key, value]) =>
+      (key === "package" || key === "lock") &&
+      isRecord(value) &&
+      ("lockfileVersion" in value ||
+        "dependencies" in value ||
+        "$schema" in value ||
+        "fdl:dependencies" in value ||
+        "fdl:definitions" in value ||
+        !("url" in value || "from" in value)),
+  );
+}
+
+type Source = { url: string; version: string };
+export type ProjectPin = { id: string; commit: string; hash: string; version: string };
+type ProjectSources = { sources: Record<string, Source>; pins: Map<string, ProjectPin> };
+
+function declaration(value: unknown): Source {
+  if (typeof value === "string" && !value.includes("://")) {
+    const { root, version } = packageRoot(value);
+    if (version && !COMMIT.test(version)) return { url: root, version };
+  }
+  if (
+    isRecord(value) &&
+    typeof value.url === "string" &&
+    typeof value.version === "string" &&
+    Object.keys(value).length === 2
+  ) {
+    matches(value.version);
+    return { url: datasetRoot(value.url), version: value.version };
+  }
+  throw new FdlError("Invalid dependency declaration");
+}
+
+export function projectSources(input: ProjectInput): ProjectSources {
+  const { package: pkg, lock, only } = input;
+  if (
+    isRecord(pkg) &&
+    ("fdl:dependencies" in pkg || "fdl:definitions" in pkg || "definitions" in pkg)
+  )
+    throw new FdlError("Move all declarations to dependencies and regenerate the lockfile");
+  const deps = pkg?.dependencies;
+  const entries = lock?.dependencies;
+  if (
+    Object.keys(input).some((key) => key !== "package" && key !== "lock" && key !== "only") ||
+    ("package" in input && !isRecord(deps)) ||
+    ("lock" in input &&
+      (lock?.lockfileVersion !== 2 ||
+        !isRecord(entries) ||
+        Object.keys(lock).some(
+          (key) => !["$schema", "lockfileVersion", "dependencies"].includes(key),
+        )))
+  )
+    throw new FdlError("Expected a source package or a version 2 lockfile");
+  const sources: Record<string, Source> = Object.create(null);
+  const pins = new Map<string, ProjectPin>();
+  const declarations = isRecord(deps) ? deps : undefined;
+  const locked = isRecord(entries) ? entries : undefined;
+  if (declarations && locked && Object.keys(declarations).length !== Object.keys(locked).length)
+    throw new FdlError("Package and lock aliases differ");
+  for (const [name, value] of Object.entries(locked ?? declarations ?? {})) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(name) || /_(version|manifest|token)$/.test(name))
+      throw new FdlError("Invalid dependency alias");
+    if (!locked) {
+      sources[name] = declaration(value);
+      continue;
+    }
+    if (!isRecord(value)) throw new FdlError("Invalid lock entry: " + name);
+    const { id, commit, hash, url, version, requested } = value;
+    const source = declaration(requested);
+    const v = typeof version === "string" && numbers(version);
+    if (
+      Object.keys(value).length !== 6 ||
+      typeof id !== "string" ||
+      !UUID.test(id) ||
+      typeof hash !== "string" ||
+      !HASH.test(hash) ||
+      typeof commit !== "string" ||
+      !COMMIT.test(commit) ||
+      typeof url !== "string" ||
+      datasetRoot(url) !== source.url ||
+      typeof version !== "string" ||
+      !v ||
+      !matches(source.version)(v)
+    )
+      throw new FdlError("Invalid lock entry: " + name);
+    if (declarations) {
+      const declared = Object.hasOwn(declarations, name) ? declarations[name] : undefined;
+      if (
+        typeof requested === "string"
+          ? requested !== declared
+          : !isRecord(declared) ||
+            Object.keys(declared).length !== 2 ||
+            !isRecord(requested) ||
+            requested.url !== declared.url ||
+            requested.version !== declared.version
+      )
+        throw new FdlError("Package and lock mismatch: " + name);
+    }
+    sources[name] = { url, version };
+    pins.set(name, { id, commit, hash, version });
+  }
+  if (only !== undefined) {
+    if (!Array.isArray(only) || !only.length || new Set(only).size !== only.length)
+      throw new FdlError("Expected a nonempty list of distinct aliases in only");
+    const selected: Record<string, Source> = Object.create(null);
+    for (const name of only) {
+      if (typeof name !== "string" || !Object.hasOwn(sources, name))
+        throw new FdlError("Unknown dependency alias in only");
+      selected[name] = sources[name];
+    }
+    return { sources: selected, pins };
+  }
+  return { sources, pins };
+}
+
+export async function verifyPin(dataset: Dataset, pin: ProjectPin, options: Cancellation) {
+  if (
+    dataset.version !== pin.version ||
+    dataset.commit !== pin.commit ||
+    dataset.hash !== pin.hash ||
+    (dataset.id !== undefined && dataset.id !== pin.id)
+  )
+    throw new FdlError("Lock pin mismatch");
+  const manifest = await dataset.describe(options);
+  if ((dataset.id ?? manifest.id ?? manifest["fdl:id"]) !== pin.id)
+    throw new FdlError("Lock dataset ID mismatch");
+}

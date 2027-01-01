@@ -8,6 +8,26 @@ Run read-only SQL on versioned [FDL](https://github.com/queria-io/fdl) datasets 
 
 The development build accepts `await connect("queria/calendar@1.2.1")` and `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })`. Package names go to Queria by default. For private hosts, pass `{ registry: "https://example.org/packages/" }` as the second argument. Direct URLs always use their own host. The examples below use published 0.37.1 with URLs.
 
+## Open project dependencies (development build)
+
+Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": "queria/calendar@^1.2.1"` under `dependencies` and its matching lock.
+
+```js
+import { connect } from "@queria-io/fdl";
+import pkg from "./datapackage.json" with { type: "json" };
+import lock from "./fdl-lock.json" with { type: "json" };
+
+const db = await connect({ package: pkg, lock });
+const result = await db.query('SELECT COUNT(*) AS n FROM "dates.calendar.day"');
+console.log(await result.toArray());
+```
+
+Use `connect({ package: pkg })` to resolve the declarations at connection time, or `connect({ lock })` to open the pinned versions. With both, the SDK also checks aliases and declarations before making requests. Join dependencies using `"alias.namespace.table"` in SQL.
+
+Declare data and vocabulary packages in the same `dependencies` map. Use `connect({ package: pkg, lock, only: ["dates"] })` to open only the inputs needed for SQL. The SDK checks all entries locally and contacts just the selected aliases. Omit `only` to open all dependencies.
+
+Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+
 ## Count rows in a public dataset
 
 In a Node.js project, install the SDK version used in this guide.

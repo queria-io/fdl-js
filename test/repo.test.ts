@@ -117,13 +117,13 @@ it("fails closed on denied access", async () => {
   await expect(resolve(root, { version: commit })).rejects.toThrow("403");
 });
 
-it("never falls back to commits/ when a v2 description is missing", async () => {
+it("uses only the exact listed legacy path with no fallback on 404", async () => {
   const fetch = serve({ resources: [{ ...last, path: "commits/" + commit + ".json" }] }, null);
   const db = await resolve(root, { fetch });
   await expect(db.describe()).rejects.toThrow(/404/);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     root + "datapackage.json",
-    root + last.path,
+    root + "commits/" + commit + ".json",
   ]);
 });
 

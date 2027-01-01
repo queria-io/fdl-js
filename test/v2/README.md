@@ -25,7 +25,7 @@ Check for HTTP 200, ok=true and 20 comparisons. Stop Wrangler with x. Use --loca
 | Existing latest after update, explicit version, commit, direct catalog | 1.0.0 | North 40, South 20 |
 | Newly opened latest | 1.0.1 | South 20, West 15 |
 
-The full sales scans exclude ID 2, then IDs 1 and 2. The empty table retains column n. A missing table must fail. The current Node fixture matches 20 comparisons with 81 injected fetch calls. The fixture serves HEAD and byte ranges in memory. These counts do not measure external HTTP traffic, CDN latency, CORS or production authentication.
+The full sales scans exclude ID 2, then IDs 1 and 2. The empty table retains column n. A missing table must fail. Node, Chromium 160 and local workerd each matched 20 comparisons with 81 injected fetch calls. The fixture serves HEAD and byte ranges in memory. These counts do not measure external HTTP traffic, CDN latency, CORS or production authentication.
 
 ## Regenerate the fixture
 

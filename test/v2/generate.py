@@ -67,7 +67,11 @@ def generate(root, binary, output):
                 columns = [d[0] for d in rows.description]
                 query[label] = [dict(zip(columns, row)) for row in rows.fetchall()]
         cli("publish")
-        assert (site / f"datapackage-{commit}.json").read_bytes() == package
+        entries = json.loads((site / "datapackage.json").read_text())["resources"]
+        entry, = [row for row in entries if row["fdl:commit"] == commit]
+        assert entry["name"] and "fdl:version" not in entry
+        assert entry["path"] == f"datapackage-{commit}.json"
+        assert (site / entry["path"]).read_bytes() == package
         assert list((site / "catalog" / commit / "main.sales").rglob("*.puffin"))
 
     publish("first", [
@@ -85,9 +89,9 @@ def generate(root, binary, output):
     ])
     shutil.copyfile(root / "first.json", site / "first.json")
     (site / "reference.json").write_text(json.dumps({"queries": queries}, indent=2) + "\n")
-    # Skip builder backups, source delete files and the unpinned REST alias.
+    # Skip builder backups and source delete files.
     # Iceberg readers use the Puffin deletion vectors under catalog/.
-    (site / "rest/v1").rename(root / "unpinned")
+    assert not (site / "rest/v1").exists()
     shutil.copytree(site, output, ignore=shutil.ignore_patterns("commits", "*-delete.parquet"))
 
 

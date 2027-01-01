@@ -25,3 +25,4 @@ export {
 } from "./sql.js";
 export { icebergResolver } from "./resolver.js";
 export { metadataCache, type MetadataStore } from "./metadata.js";
+export type { ProjectInput } from "./project.js";

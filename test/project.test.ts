@@ -1,0 +1,148 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import { connect, FdlError } from "../src/index.js";
+
+const url = "https://example.org/lake/";
+const data = (key: string) => readFileSync(new URL("./fixture/rest-repo/" + key, import.meta.url));
+const list = JSON.parse(data("datapackage.json").toString());
+const pin = (index: number) => {
+  const row = list.resources[index];
+  const version = row["fdl:version"];
+  return {
+    id: list.id,
+    version,
+    commit: row["fdl:commit"],
+    hash: row.hash,
+    requested: { url, version },
+    url,
+  };
+};
+const history = pin(0);
+const current = pin(2);
+const lock = { lockfileVersion: 2, dependencies: { history, current } };
+const pkg = { "fdl:dependencies": { history: history.requested, current: current.requested } };
+
+function serve(custom: Record<string, Buffer> = {}) {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+    expect(path.startsWith(url)).toBe(true);
+    const key = path.slice(url.length);
+    const contents = custom[key] ?? data(key);
+    const range = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get("range") ?? "");
+    return new Response(
+      init?.method === "HEAD"
+        ? null
+        : Uint8Array.from(range ? contents.subarray(+range[1], +range[2] + 1) : contents),
+      { status: range ? 206 : 200, headers: { "Content-Length": String(contents.length) } },
+    );
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([{ package: pkg }, { lock }, { package: pkg, lock }])(
+  "joins the releases in the imported project files",
+  async (input) => {
+    serve();
+    const db = await connect(input, { registry: "https://unexpected.invalid/" });
+    expect(db.datasets.history.version).toBe("1.0.0");
+    expect(db.datasets.current.version).toBe("2.0.1");
+    const result = await db.query(
+      'SELECT a.i FROM "history.main.gone" a JOIN "current.main.gone" b ON a.i=b.i ORDER BY a.i',
+    );
+    expect((await result.toArray()).map((r) => Number(r.i))).toEqual([5, 6, 7, 8, 9]);
+  },
+);
+
+it("pins a name even when a newer release meets the same condition", async () => {
+  const fetch = serve();
+  const requested = "demo/lake@*";
+  const root = "https://data.queria.io/datasets/demo/lake/";
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    expect(path.startsWith(root)).toBe(true);
+    return fetch(url + path.slice(root.length), init);
+  });
+  const pkg = { "fdl:dependencies": { demo: requested } };
+  const lock = { lockfileVersion: 2, dependencies: { demo: { ...history, url: root, requested } } };
+  expect(
+    (await connect({ package: pkg }, { registry: "https://other.invalid/" })).datasets.demo.version,
+  ).toBe("2.0.1");
+  expect((await connect({ package: pkg, lock })).datasets.demo.version).toBe("1.0.0");
+});
+
+it("checks legacy fdl:id on the hash-verified manifest when the list omits id", async () => {
+  const row = list.resources[0];
+  const path = "commits/" + history.commit + ".json";
+  const manifest = JSON.parse(data(row.path).toString());
+  delete manifest.id;
+  manifest["fdl:id"] = history.id;
+  manifest.$schema = "https://fdl.queria.io/profiles/2/datapackage.json";
+  const bytes = Buffer.from(JSON.stringify(manifest));
+  const hash = "sha256:" + createHash("sha256").update(bytes).digest("hex");
+  serve({
+    "datapackage.json": Buffer.from(JSON.stringify({ resources: [{ ...row, path, hash }] })),
+    [path]: bytes,
+  });
+  const lock = { lockfileVersion: 2, dependencies: { demo: { ...history, hash } } };
+  expect((await connect({ lock })).datasets.demo.id).toBe(history.id);
+  lock.dependencies.demo.id = history.commit;
+  await expect(connect({ lock })).rejects.toThrow(/ID mismatch/);
+});
+
+it("checks all inputs before requests and never treats project data as fetch options", async () => {
+  const fetch = serve();
+  const bad = [
+    { ...history, url: "https://elsewhere.example/" },
+    { ...history, path: "extra" },
+    { ...history, catalog: "extra" },
+    { ...history, requested: { url, version: "^2" } },
+    { ...history, requested: { url, version: "1.0.0", token: "ignored" } },
+  ];
+  for (const item of bad)
+    await expect(
+      connect({ lock: { lockfileVersion: 2, dependencies: { current, bad: item } } }),
+    ).rejects.toThrow(FdlError);
+  await expect(connect({ lock: { ...lock, lockfileVersion: 1 } })).rejects.toThrow(FdlError);
+  await expect(
+    connect({ lock, package: { "fdl:dependencies": { current: current.requested } } }),
+  ).rejects.toThrow(/aliases/);
+  await expect(
+    connect({
+      lock,
+      package: { "fdl:dependencies": { ...pkg["fdl:dependencies"], history: "demo/lake@1.0.0" } },
+    }),
+  ).rejects.toThrow(/mismatch/);
+  await expect(
+    connect({
+      package: { "fdl:dependencies": { local: { url: "file:///tmp/", version: "1.0.0" } } },
+    }),
+  ).rejects.toThrow(FdlError);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("rejects modified pins, description bytes and retired releases before any catalog request", async () => {
+  const fetch = serve();
+  for (const patch of [{ id: current.commit }, { commit: current.commit }, { hash: current.hash }])
+    await expect(
+      connect({ lock: { lockfileVersion: 2, dependencies: { x: { ...history, ...patch } } } }),
+    ).rejects.toThrow(/pin mismatch/);
+  expect(fetch.mock.calls.every(([path]) => path.endsWith("datapackage.json"))).toBe(true);
+  const row = list.resources[0];
+  const one = { lockfileVersion: 2, dependencies: { history } };
+  serve({ [row.path]: Buffer.from("{}") });
+  await expect(connect({ lock: one })).rejects.toThrow(/SHA-256/);
+  serve({
+    "datapackage.json": Buffer.from(
+      JSON.stringify({ resources: [{ ...row, "fdl:expired": "yesterday" }] }),
+    ),
+  });
+  await expect(connect({ lock: one })).rejects.toThrow(/expired/);
+});
+
+it("continues to accept package and lock as plain source aliases", async () => {
+  serve();
+  const db = await connect({ package: url, lock: { url } });
+  expect(Object.keys(db.datasets).sort()).toEqual(["lock", "package"]);
+});

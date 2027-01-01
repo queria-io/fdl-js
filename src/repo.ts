@@ -101,7 +101,7 @@ export function datasetRoot(url: string): string {
 }
 
 // Only caller-provided references can be names. Pins and trusted roots must stay URLs.
-function packageRoot(ref: string, registry = "https://data.queria.io/datasets/") {
+export function packageRoot(ref: string, registry = "https://data.queria.io/datasets/") {
   if (ref.includes("://")) return { root: datasetRoot(ref) };
   const match = /^([a-z0-9_][a-z0-9_.-]*\/[a-z0-9_][a-z0-9_.-]*)(?:@([^@]+))?$/i.exec(ref);
   if (!match) throw new FdlError("expected owner/dataset or a dataset URL");
@@ -134,12 +134,12 @@ function parts(text: string): number[] | undefined {
   return values.every(Number.isSafeInteger) ? values : undefined;
 }
 
-function numbers(text: string) {
+export function numbers(text: string) {
   const v = parts(text);
   return v?.length === 3 ? v : undefined;
 }
 
-function matches(revision: string): (v: number[]) => boolean {
+export function matches(revision: string): (v: number[]) => boolean {
   if (revision === "latest" || revision === "*") return () => true;
   const predicates = revision
     .trim()
@@ -189,7 +189,7 @@ function select(list: Listed[], revision: string): Listed {
   return best.v;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -219,11 +219,16 @@ function isResource(value: unknown): value is Resource {
   );
 }
 
-function isManifest(body: Record<string, unknown>, commit: string): body is Manifest {
+function isManifest(
+  body: Record<string, unknown>,
+  commit: string,
+  legacy: boolean,
+): body is Manifest {
   return (
     body["fdl:commit"] === commit &&
     typeof body.$schema === "string" &&
-    body.$schema.endsWith("/schemas/v2/manifest.json") &&
+    (body.$schema.endsWith("/schemas/v2/manifest.json") ||
+      (legacy && body.$schema === "https://fdl.queria.io/profiles/2/datapackage.json")) &&
     (body.id === undefined || typeof body.id === "string") &&
     typeof body.name === "string" &&
     typeof body.created === "string" &&
@@ -236,8 +241,8 @@ function catalogUrl(root: string, commit: string) {
   return root + "rest/" + commit;
 }
 
-const HASH = /^sha256:[0-9a-f]{64}$/;
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const HASH = /^sha256:[0-9a-f]{64}$/;
+export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function localUrl(url: string) {
   if (!URL.canParse(url) || /[?#\s]/.test(url)) throw new FdlError("invalid local dependency URL");
@@ -283,7 +288,9 @@ function dependencies(manifest: Manifest) {
   return entries;
 }
 
-function manifestPath(commit: string) {
+function manifestPath(commit: string, path?: string) {
+  // Only the two known keys for the selected commit can receive credentials.
+  if (path === "commits/" + commit + ".json") return path;
   return "datapackage-" + commit + ".json";
 }
 
@@ -320,7 +327,7 @@ export async function versions(
     expired: entry["fdl:expired"] !== undefined,
     withdrawn: entry["fdl:withdrawn"] !== undefined,
     hash: entry.hash,
-    manifestUrl: root + manifestPath(entry["fdl:commit"]),
+    manifestUrl: root + manifestPath(entry["fdl:commit"], entry.path),
   }));
 }
 
@@ -346,7 +353,7 @@ export async function resolve(ref: string, options: ResolveOptions = {}): Promis
   if (entry?.["fdl:expired"] !== undefined)
     throw new ExpiredError("version expired at " + entry["fdl:expired"]);
   const commit = entry?.["fdl:commit"] ?? version;
-  const key = manifestPath(commit);
+  const key = manifestPath(commit, entry?.path);
   async function loadManifest(signal?: AbortSignal): Promise<Manifest> {
     if (entry && !entry.hash) throw new FdlError("missing published manifest hash");
     const response = await request(root + key, authInit(token, signal));
@@ -362,8 +369,17 @@ export async function resolve(ref: string, options: ResolveOptions = {}): Promis
       throw new ExpiredError("commit withdrawn: " + String(body["fdl:withdrawn"]));
     if (body["fdl:expired"] !== undefined)
       throw new ExpiredError("commit expired: " + String(body["fdl:expired"]));
-    if (!isManifest(body, commit)) throw new FdlError("invalid manifest for " + commit);
-    const manifestId = body.id;
+    if (!isManifest(body, commit, key.startsWith("commits/")))
+      throw new FdlError("invalid manifest for " + commit);
+    const legacyId = body["fdl:id"];
+    if (
+      legacyId !== undefined &&
+      (typeof legacyId !== "string" ||
+        !UUID.test(legacyId) ||
+        (body.id !== undefined && body.id !== legacyId))
+    )
+      throw new FdlError("dataset ID mismatch");
+    const manifestId = body.id ?? legacyId;
     if (id !== undefined && manifestId !== undefined && manifestId !== id)
       throw new FdlError("dataset ID mismatch");
     return body;

@@ -1,3 +1,10 @@
+import {
+  isProject,
+  projectSources,
+  verifyPin,
+  type ProjectInput,
+  type ProjectPin,
+} from "./project.js";
 import { rankedPage, sortCache, type SortOptions } from "./sort-cache.js";
 import { icebergDataSource } from "icebird";
 import { executeSql, extractTables, parseSql } from "squirreling";
@@ -52,10 +59,14 @@ async function pin(source: DatasetSource): Promise<Dataset> {
   return dataset;
 }
 
-async function open(source: DatasetSource) {
+async function open(source: DatasetSource, expected?: ProjectPin) {
   const dataset = await pin(source);
+  if (expected) await verifyPin(dataset, expected, source);
   const reader = await openCatalog(dataset.catalogUrl, source);
-  return { dataset, reader: { ...reader, sort: sortCache(source.sortCacheBytes) } };
+  return {
+    dataset: expected && !dataset.id ? { ...dataset, id: expected.id } : dataset,
+    reader: { ...reader, sort: sortCache(source.sortCacheBytes) },
+  };
 }
 
 /** Each connection fixes all its snapshots before the first query. */
@@ -64,17 +75,23 @@ export function connect(
   options?: ResolveOptions & RangeOptions & SortOptions,
 ): Promise<Connection>;
 export function connect(
-  sources: Readonly<Record<string, DatasetSource | string>>,
+  sources: Readonly<Record<string, DatasetSource | string>> | ProjectInput,
   options?: Cancellation & RegistryOptions,
 ): Promise<MultiConnection>;
 export async function connect(
-  input: string | Readonly<Record<string, DatasetSource | string>>,
+  input: string | Readonly<Record<string, DatasetSource | string>> | ProjectInput,
   options: ResolveOptions & RangeOptions & SortOptions = {},
 ): Promise<Connection | MultiConnection> {
   if (typeof input === "string") {
     const dataset = await resolve(input, options);
     const sql = await connectCatalog(dataset.catalogUrl, options);
     return { ...dataset, query: sql.query };
+  }
+  let pins: Map<string, ProjectPin> | undefined;
+  if (isProject(input)) {
+    const project = projectSources(input);
+    input = project.sources;
+    pins = project.pins;
   }
   const entries = Object.entries(input);
   if (!entries.length || entries.some(([alias]) => !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(alias)))
@@ -99,6 +116,7 @@ export async function connect(
                 registry: source.registry === undefined ? options.registry : source.registry,
                 signal,
               },
+          pins?.get(alias),
         );
         opened.set(inputSource, pending);
       }

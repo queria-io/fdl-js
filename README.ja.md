@@ -8,6 +8,24 @@ FDL JS は、[FDL](https://github.com/queria-io/fdl) でバージョンを管理
 
 開発版では `await connect("queria/calendar@1.2.1")` や `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })` と書けます。既定では名前を Queria に送ります。社内の配信先なら第2引数に `{ registry: "https://example.org/packages/" }` を指定してください。URL を直接渡すとその配信先に接続します。以下は公開版 0.37.1 の URL 指定の例です。
 
+## プロジェクトの依存関係を開く（開発版）
+
+ソースの `datapackage.json` と `lockfileVersion: 2` の `fdl-lock.json` を読み込めます。例では `fdl:dependencies` に `"dates": "queria/calendar@^1.2.1"` を宣言し、対応するロックを用意します。
+
+```js
+import { connect } from "@queria-io/fdl";
+import pkg from "./datapackage.json" with { type: "json" };
+import lock from "./fdl-lock.json" with { type: "json" };
+
+const db = await connect({ package: pkg, lock });
+const result = await db.query('SELECT COUNT(*) AS n FROM "dates.calendar.day"');
+console.log(await result.toArray());
+```
+
+`connect({ package: pkg })` は宣言に合う版を接続時に選び、`connect({ lock })` は固定した版を開きます。両方を渡すと通信前に別名と宣言の一致も確認します。複数の依存先は SQL で `"別名.名前空間.表"` と書いて結合できます。
+
+信頼するプロジェクトだけを読み込んでください。この方法は公開 HTTP(S) の依存先に接続します。宣言に書かれた名前は Queria を指します。別の配信先には `{ "url": "https://example.org/data/", "version": "^1" }` を使います。配信元の URL を含む JSON 全体をブラウザに配布できるか確認してください。
+
 ## 公開データの行数を数える
 
 Node.js のプロジェクトで、このガイドの動作確認に使ったバージョンをインストールします。

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { connect, connectCatalog } from "../src/sql.js";
 import { FdlError } from "../src/index.js";
 
@@ -140,7 +140,9 @@ function describePrecision() {
       );
       const db = await connect(root, { token: "test" });
       for (const sql of [
-        'SELECT sum(i) AS total FROM "main.gone"',
+        type.startsWith("decimal")
+          ? 'SELECT avg(i) AS total FROM "main.gone"'
+          : 'SELECT sum(i) AS total FROM "main.gone"',
         'WITH a AS (SELECT i FROM "main.gone") SELECT max(i) FROM a',
         'SELECT g.i FROM "main.gone" g JOIN "main.gone" h USING (i)',
       ])
@@ -413,4 +415,65 @@ it("paginates a pinned table across files with filters and falls back for delete
     expect(await (await cached.query(sql)).toArray()).toEqual(
       await (await plain.query(sql)).toArray(),
     );
+});
+
+describe("exact decimal aggregates", () => {
+  const total = (where: string, column = "amount") =>
+    select(`
+    WITH source AS (
+      SELECT row_number() OVER () AS rid, p."${column}" AS f0, p.id AS f1
+      FROM "main.precise" AS p
+    ), totals AS (
+      SELECT 1 AS present, SUM(h.f0) AS c0
+      FROM (SELECT source.* FROM source WHERE ${where}) AS h
+    ) SELECT totals.c0 AS "revenue" FROM totals`);
+  it("sums signed decimals, excluding deleted rows and NULLs", async () => {
+    expect(await total("f1 <= 4")).toEqual([{ revenue: "1234567890123456.00" }]);
+    expect(await total("f1 IN (1, 3, 5, 7, 9, 11, 13, 15)")).toEqual([
+      { revenue: "9876543120987648.64" },
+    ]);
+    expect(await total("f1 IN (1, 3)", "wide")).toEqual([
+      { revenue: "2469135780246913578024691356.0000000004" },
+    ]);
+  });
+  it("keeps the exact total in column output", async () => {
+    serve(undefined, "precise");
+    const db = await connect(root, { token: "test" });
+    const result = await db.query(
+      'SELECT SUM(p.amount) AS total FROM "main.precise" p WHERE id IN (1, 3)',
+    );
+    expect((await result.toColumns()).columns.total.values).toEqual(["2469135780246912.04"]);
+  });
+  it("returns NULL for all null or empty input", async () => {
+    expect(await total("f1 = 0")).toEqual([{ revenue: null }]);
+    expect(await total("f1 < 0")).toEqual([{ revenue: null }]);
+  });
+  it("preserves scale across grouping, sorting by dimension and lag", async () => {
+    const sql = `WITH s AS (SELECT id AS yr, amount AS f FROM "main.precise" WHERE id IN (1,3)),
+      b AS (SELECT d, SUM(h.f) AS c FROM (SELECT s.*, s.yr AS d FROM s) AS h GROUP BY d)
+      SELECT b.d AS yr, b.c AS revenue FROM b`;
+    expect(await select(sql + " ORDER BY yr")).toEqual([
+      { yr: 1n, revenue: "1234567890123456.01" },
+      { yr: 3n, revenue: "1234567890123456.03" },
+    ]);
+    expect(
+      await select(
+        `SELECT yr, LAG(revenue) OVER (ORDER BY yr) AS prev FROM (${sql}) t ORDER BY yr`,
+      ),
+    ).toEqual([
+      { yr: 1n, prev: null },
+      { yr: 3n, prev: "1234567890123456.01" },
+    ]);
+  });
+  it.each([
+    "a + 1 AS x FROM t",
+    "AVG(a) AS x FROM t",
+    "SUM(a) AS x FROM t",
+    "a FROM t ORDER BY a",
+    "a FROM t WHERE a > 0",
+  ])("rejects unsafe use of pending totals: %s", async (expr) => {
+    await expect(
+      select(`WITH t AS (SELECT SUM(amount) AS a FROM "main.precise") SELECT ${expr}`),
+    ).rejects.toThrow(FdlError);
+  });
 });

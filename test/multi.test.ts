@@ -158,3 +158,13 @@ it("opens named sources with scoped registries and disallows names in dependency
     vi.unstubAllGlobals();
   }
 });
+
+it("routes a generated three-part table reference through an exact CTE sum", async () => {
+  const db = await connect({ data: endpoint("precise", "test") });
+  const result = await db.query(`
+    WITH src_1 AS (SELECT row_number() OVER () AS rid, src."amount" AS f0
+      FROM "data"."main"."precise" AS src),
+    b0 AS (SELECT 1 AS present, SUM(h.f0) AS c0 FROM (SELECT src_1.* FROM src_1) AS h)
+    SELECT b0.c0 AS "amount" FROM b0`);
+  expect(await result.toArray()).toEqual([{ amount: "-1234567890123442.98" }]);
+});

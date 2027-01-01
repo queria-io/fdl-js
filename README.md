@@ -97,7 +97,7 @@ const result = await db.query(`
 console.log(await result.toArray());
 ```
 
-Aliases are case-sensitive. Use ASCII letters, digits and underscores, starting with a letter or underscore. Quote each `"alias.schema.table"` as one name. Sources open concurrently. Reusing the same source object shares its reader. SQL reads only the tables it references.
+Aliases are case-sensitive. Use ASCII letters, digits and underscores, starting with a letter or underscore. After FROM or JOIN, use `"alias.schema.table"` or `"alias"."schema"."table"`. Separate components cannot contain dots. Sources open concurrently. Reusing the same source object shares its reader. SQL reads only the tables it references.
 
 ### Read a named file (development build)
 
@@ -178,7 +178,9 @@ Reuse the connection for related queries. Each pinned reader caches table metada
 
 The sort budget estimates retained index size, not total memory. One completed index serves both directions. Changing the table, key or filter can rebuild it. Eligible queries use a single table with known live row count, plain columns or a star, one unqualified int, long or string sort key, and a limit of 1–4,096 with optional offset. One comparison of an unqualified int, long or string column with a matching literal is allowed. Other queries and over-budget indexes use regular SQL. Missing display columns still require reads.
 
-SQL support follows Squirreling. Exact comparisons use unscaled integers and epoch microseconds. Projected decimals are fixed-point strings and timestamps are millisecond JavaScript Dates. Operations such as SUM and AVG on exact columns throw. Queries using decimals or comparing, grouping or ordering timestamps require a single SELECT. For joins, use explicit columns and ON, avoid duplicate column names across tables and omit USING and stars. Simply projecting a timestamp in the outer SELECT does not impose this restriction.
+SQL support follows Squirreling. Exact comparisons use unscaled integers and epoch microseconds. Projected decimals are fixed-point strings and timestamps are millisecond JavaScript Dates. Except for the SUM case below, queries using decimals or comparing, grouping or ordering timestamps require a single SELECT. For joins, use explicit columns and ON, avoid duplicate column names across tables and omit USING and stars. Simply projecting a timestamp in the outer SELECT does not impose this restriction.
+
+For one table, `SUM(amount) AS total` preserves the DECIMAL scale and returns a fixed-point string. It skips NULLs and returns NULL for empty or all-NULL input. You can rename columns through CTEs and FROM subqueries and filter or group by ordinary columns. Give the sum an alias. Arithmetic and sorting on the total, AVG and joins are unsupported in this plan. Memory grows with the number of input values buffered for grouping.
 
 ## Advanced access and migration
 

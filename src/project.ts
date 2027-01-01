@@ -41,10 +41,28 @@ type Source = { url: string; version: string };
 export type ProjectPin = { id: string; commit: string; hash: string; version: string };
 type ProjectSources = { sources: Record<string, Source>; pins: Map<string, ProjectPin> };
 
+// Stored dependencies must round-trip through the CLI. Direct resolve() calls
+// also accept convenience selectors like latest and abbreviated ranges.
+function requirement(version: string): string {
+  if (version === "*") return version;
+  const terms = version.split(/ *, */);
+  for (const term of terms) {
+    const match = /^(>=|<=|>|<|=|\^|~)?([0-9.]+)$/.exec(term);
+    if (
+      !match ||
+      !numbers(match[2]) ||
+      (terms.length > 1 && (!match[1] || match[1] === "^" || match[1] === "~"))
+    ) {
+      throw new FdlError("Invalid dependency version " + version);
+    }
+  }
+  return version;
+}
+
 function declaration(value: unknown): Source {
   if (typeof value === "string" && !value.includes("://")) {
     const { root, version } = packageRoot(value);
-    if (version && !COMMIT.test(version)) return { url: root, version };
+    if (version && !COMMIT.test(version)) return { url: root, version: requirement(version) };
   }
   if (
     isRecord(value) &&
@@ -52,8 +70,7 @@ function declaration(value: unknown): Source {
     typeof value.version === "string" &&
     Object.keys(value).length === 2
   ) {
-    matches(value.version);
-    return { url: datasetRoot(value.url), version: value.version };
+    return { url: datasetRoot(value.url), version: requirement(value.version) };
   }
   throw new FdlError("Invalid dependency declaration");
 }

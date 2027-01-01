@@ -26,7 +26,9 @@ Use `connect({ package: pkg })` to resolve the declarations at connection time, 
 
 Declare data and vocabulary packages in the same `dependencies` map. Use `connect({ package: pkg, lock, only: ["dates"] })` to open only the inputs needed for SQL. The SDK checks all entries locally and contacts just the selected aliases. Omit `only` to open all dependencies.
 
-Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections.
+
+Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1.0.0" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 
 ## Count rows in a public dataset
 

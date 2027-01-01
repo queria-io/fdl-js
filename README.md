@@ -1,67 +1,61 @@
 # @queria-io/fdl
 
-Run read-only SQL over a version of an [FDL](https://github.com/queria-io/fdl) package. Icebird reads Iceberg tables and Squirreling executes SQL in JavaScript. The SDK does not require a database server or DuckDB-Wasm.
+[日本語](https://github.com/queria-io/fdl-js/blob/main/README.ja.md) · [Queria guide](https://docs.queria.io/en/connection/fdl-js)
 
-## Query a snapshot
+Run read-only SQL on versioned [FDL](https://github.com/queria-io/fdl) datasets from Node.js, browsers or Cloudflare Workers. Icebird reads Iceberg tables and Squirreling runs SQL in JavaScript. No database server or DuckDB-Wasm is required.
 
-Replace the illustrative URL with an FDL v2 package root. The [runnable example](test/v2/README.md) supplies the same tables locally.
+## Count rows in a public dataset
 
-```ts
-import { connect, connectCatalog } from "@queria-io/fdl";
+In a Node.js project, install the SDK version used in this guide.
 
-const db = await connect("https://example.org/lake/", { version: "1.0.0" });
+```sh
+npm install @queria-io/fdl@0.37.1
+```
+
+Save this as `count.mjs` and run `node count.mjs` with Node.js 24. The result is `[{ n: 63 }]` for Tokyo in version 1.2.0 of Japan's local government code dataset. No token is needed.
+
+```js
+import { connect } from "@queria-io/fdl";
+
+const db = await connect("https://data.queria.io/datasets/queria/lg_code/", {
+  version: "1.2.0",
+});
 const result = await db.query(`
-  SELECT s.region, SUM(t.amount) AS total, COUNT(*) AS orders
-  FROM "main.sales" t JOIN "main.shops" s ON t.shop_id = s.id
-  WHERE t.amount >= 10
-  GROUP BY s.region ORDER BY total DESC LIMIT 2
+  SELECT COUNT(*) AS n
+  FROM "main.mart_lg_code"
+  WHERE prefecture = '東京都'
 `);
-console.log(db.version, db.commit, await result.toArray());
-
-// Save db.catalogUrl to reopen this snapshot without checking the release list.
-const pinned = await connectCatalog(db.catalogUrl);
-console.log(await (await pinned.query('SELECT n FROM "main.blank"')).toArray());
+console.log(await result.toArray());
 ```
 
-Quote each schema and table together. All tables use one commit. A connection opened without a version stays on its original release when a newer release appears. Reconnect to refresh. Direct catalog access requires a trusted FDL URL ending in `/rest/<commit>` and skips release status and package hash checks.
+To query another public FDL v2 dataset, look up its names in the [Queria catalog](https://queria.io/en/datasets). Use the package root at `https://data.queria.io/datasets/<owner>/<dataset>/`. Omit credentials, query strings and fragments. Quote the entire identifier as `"schema.table"`. Use single quotes for string values.
 
-Consume a result once with `toArray()`, `toColumns()` or `for await (const batch of result.batches())`. SQL support follows Squirreling. Exact comparisons use integer decimals and epoch microseconds. Projected decimals are fixed-point strings and projected timestamps are JavaScript Dates with millisecond precision. A query that uses a decimal column, or compares, groups or sorts by a timestamp column, is a single SELECT. It may join tables ON a condition when it names its columns (no `*`, no USING) and no other joined table has a column of the same name. A timestamp column that the outermost SELECT only lists has no such limit. Unsupported operations on exact columns, including SUM and AVG, throw. Integer columns may return bigint.
+In a browser, bundle the same module with a tool such as Vite and serve it over HTTPS or localhost. Cross-origin data hosts must allow the page to read the catalog and data, including byte ranges.
 
-Reuse the connection for repeated queries. Each pinned dataset reader retains table metadata, Avro objects and up to 4 MiB (1,024 entries) of other byte ranges in memory. SQL runs again on each call. Use a separate connection per user and reopen when permissions or credentials change. In Workers, reuse the connection within one request.
+## Reproduce a query
 
-By default each requested range is read separately. To trade extra bytes for fewer requests, use `connect(url, { coalesceRanges: true })` or `connectCatalog(url, { coalesceRanges: true })`. For multiple packages set the option on each source that should use it. Only concurrent reads on the same Parquet file handle can combine. Sequential reads and Icebird's Bloom filter policy stay unchanged.
+Omitting `version` selects the latest available release at connection time. All tables stay on that commit until you reconnect. Record the commit ID with your results. This example resolves a version and reopens the same commit to count all 1,965 rows.
 
-For repeated pages on the same connection, try `connect(url, { sortCacheBytes: 32 * 1024 * 1024 })`. This also works with `connectCatalog` or per source. The default is zero. Each pinned reader keeps one completed index of decoded keys and stable ranks for both directions. Sorting another column or table can replace it. Equal keys keep scan order. Building the index can slow the first page and increase peak memory. The budget estimates retained index size, including string content. It does not cap process memory or temporary allocations.
+```js
+import { connect, resolve } from "@queria-io/fdl";
 
-Use a single table with a known live row count, plain columns or `*`, one unqualified int, long or string sort key and `LIMIT` from 1 to 4096 with optional `OFFSET`. An optional WHERE can compare a single unqualified string, int or long column to a matching literal with `=`, `<>`, `!=`, `<`, `<=`, `>` or `>=`. For example, use `SELECT * FROM "main.items" WHERE region = '13' ORDER BY id LIMIT 100 OFFSET 100`. Changing or clearing the condition builds a new index. Icebird prunes candidate ranges using the predicate. Ranking and page reads replay the same predicate and deferred column list so row positions refer to the same candidates even when the projection changes. The reader checks the predicate on candidates before ranking. The budget check uses the full row count. With a filter the reader grows the index as Icebird returns candidate batches. Unsupported queries and over-budget indexes use the regular SQL path. The reader still fetches missing display data. Range coalescing is independent.
-
-For private packages pass `{ token, fetch }` as needed. Use HTTPS. The injected fetch receives an absolute URL and RequestInit. Preserve authorization, manual redirects, HEAD and Range requests. Connections use these options for package, catalog and data reads. Configure a separately instantiated Iceberg client independently.
-
-## Cancel a read
-
-Pass a signal to the operation you want to stop. For example, cancel an old filter selection while keeping the connection open for the next one.
-
-```ts
-const controller = new AbortController();
-const pending = db.query(sql, { signal: controller.signal }).then((result) => result.toArray());
-// In the selection change handler
-controller.abort();
-try {
-  await pending;
-} catch (error) {
-  if (!controller.signal.aborted) throw error;
-}
+const url = "https://data.queria.io/datasets/queria/lg_code/";
+const dataset = await resolve(url, { version: "1.2.0" });
+console.log(dataset.commit, dataset.catalogUrl);
+const db = await connect(url, { version: dataset.commit });
+const result = await db.query('SELECT COUNT(*) AS n FROM "main.mart_lg_code"');
+console.log(await result.toArray());
 ```
 
-The query signal remains active through result consumption, including batches, manifests, deletes and Parquet ranges. Forward `init.signal` when injecting a custom fetch. A transport that ignores the signal can continue transferring data. Synchronous decoding can finish before cancellation is observed.
+- `resolve` returns metadata including the commit, version and catalog URL. For a listed release it reads only `datapackage.json`. It does not probe the catalog.
+- `version` accepts a release number, UUIDv7 commit or range. The highest available match wins. Ranges support `*`, `^`, `~`, `=` and comparisons separated by commas or spaces. An explicitly selected expired or withdrawn release throws `ExpiredError`. An unlisted commit needs a readable description and has no release version or reference hash.
+- `versions` lists releases in catalog order, including unavailable ones. `connectCatalog` opens a trusted URL ending in `/rest/<commit>` directly, bypassing release status and package hash checks.
 
-`versions`, `resolve`, `connect`, `connectCatalog`, `describe` and `dependencies` also accept `{ signal }`. A connection signal applies only to setup. For multiple packages, pass it as the second argument to `connect(sources, { signal })` or on an individual source.
+## Join two datasets
 
-## Join datasets
+Save this as `join.mjs`. Each alias pins its own version. The two joins match local government codes against prefectures and cities in the address register. The script prints both commit IDs and `[{ n: 1918 }]`. The count includes only matching rows.
 
-Pass a map to `connect`. Use a quoted `"alias.namespace.table"` for each table. This example counts municipality codes that have an address record.
-
-```ts
+```js
 import { connect } from "@queria-io/fdl";
 
 const root = "https://data.queria.io/datasets/queria/";
@@ -76,113 +70,90 @@ const result = await db.query(`
   JOIN "addr.addresses.prefectures" p ON l.pref_code = p.prefecture_code
   JOIN "addr.addresses.cities" c ON l.lg_code = c.local_government_code
 `);
-console.log(await result.toArray()); // [{ n: 1918 }]
+console.log(await result.toArray());
 ```
 
-Aliases are case-sensitive and use ASCII letters, numbers and underscores, with a letter or underscore first. The connection opens all configured sources concurrently and pins each independently. Reuse the same source object under two aliases to share one resolution and reader. Pass token and fetch per source. SQL only loads referenced tables. The same precision and result rules apply as for one package.
+Aliases are case-sensitive. Use ASCII letters, digits and underscores, starting with a letter or underscore. Quote each `"alias.schema.table"` as one name. Sources open concurrently. Reusing the same source object shares its reader. SQL reads only the tables it references.
 
-### Use the direct dependencies of a trusted package
+### Use a package's direct dependencies
 
-```ts
-import { connect, resolve } from "@queria-io/fdl";
+On a resolved dataset, `describe()` reads the pinned package description and `dependencies()` lists direct pins by local name. Both reuse successful reads. For listed releases the SDK verifies the description's SHA-256 against the trusted release entry using Web Crypto. This check covers only the fetched description. It does not verify Parquet files or recursively fetch dependencies.
 
-// The example parent manifest declares direct dependencies named codes and addresses.
-const parent = await resolve("https://example.org/report/", { version: "1.0.0" });
-const db = await connect({
-  lg: { from: parent, dependency: "codes" },
-  addr: { from: parent, dependency: "addresses" },
+For a trusted parent, a source entry may contain `from` (the resolved parent or a single-package connection) and `dependency` (its local name) in place of `url`. Only selected HTTP(S) pins are opened. The upstream release must match the recorded commit, version, declared hash and dataset ID when available. Local file pins cannot be opened. Parent credentials are never inherited. When passing a token or custom fetch for a dependency, set `trustedRoot` to the exact expected dataset root.
+
+Some older releases, including the example above for `lg_code` 1.2.0, serve SQL data but lack the `datapackage-<commit>.json` path expected by SDK 0.37.1. If the description returns 404, specify each dataset URL explicitly as in the join above.
+
+## Choose a result format
+
+Consume each result **once**. Use `toArray()` for row objects, `toColumns()` for all columns in memory or `batches()` to process successive groups of rows. This example runs two queries on one connection. It prints the codes `010006`, `011002`, `011011` as strings, then the row count `3`.
+
+```js
+import { connect } from "@queria-io/fdl";
+
+const db = await connect("https://data.queria.io/datasets/queria/lg_code/", {
+  version: "1.2.0",
 });
-// Use the same SQL as above.
-```
+const sql = 'SELECT lg_code FROM "main.mart_lg_code" ORDER BY lg_code LIMIT 3';
+const { columns } = await (await db.query(sql)).toColumns();
+console.log(columns.lg_code.values);
 
-You can mix URL and dependency entries. The parent can also be a single-package connection. Only the requested direct pins are opened. Each must have a published HTTP(S) release matching the commit, version, declared manifest hash and dataset ID when available. The upstream description is hash-verified only when fetched. A legacy parent without a readable v2 description needs explicit URL entries.
-
-Only follow dependencies from publishers you trust. To restrict the destination, supply `trustedRoot` with the exact expected dataset root. This is required with a dependency-specific token or fetch, for example `{ from: parent, dependency: "codes", trustedRoot: "https://example.org/codes/", token }`. Parent credentials are never inherited.
-
-## Resolve a package
-
-Install with `npm install @queria-io/fdl`. Version 0.36.0 removes the low-level readers from 0.35.0. Applications that still use them should pin `npm install --save-exact @queria-io/fdl@0.35.0` before updating dependencies.
-
-```ts
-import { resolve, versions } from "@queria-io/fdl";
-
-const url = "https://example.org/lake/";
-const dataset = await resolve(url, {
-  version: "^1.0",
-});
-console.log(dataset.version, dataset.commit, dataset.catalogUrl);
-
-const metadata = await dataset.describe();
-console.log(metadata.name, metadata.resources);
-
-// Only request the full release history when needed.
-console.log(await versions(url));
-```
-
-Pass an HTTP(S) dataset root without credentials, query or fragment. Omit `version` for the latest available release. Select a numeric release (`1.4.2`), a UUIDv7 commit, or a range. Supported ranges include `*`, `^1.4`, `~1.4`, `=1.4.2` and comparisons joined by commas or spaces (`>=1.4.0, <2`). The highest available matching version wins. For example, `^0.3.1` stops before 0.4.0. Explicitly selecting an expired or withdrawn release throws `ExpiredError`. An unlisted commit must have a readable description and returns an undefined version.
-
-Resolving a published release reads only `datapackage.json`. The SDK derives a candidate Iceberg URL ending in `/rest/<commit>` without probing the endpoint or reading tables. The handle also exposes `id` when available, `manifestUrl` and the declared `hash`. Calling `versions(url, { fetch, token })` separately makes one request and returns releases in catalog order, including expired and withdrawn entries. The first call to `describe()` or `dependencies()` loads the pinned description. Both methods reuse successful reads for the lifetime of the handle. Calls without a signal also share a pending request. Resolve again to check for updates or withdrawal. Descriptions use `datapackage-<commit>.json`.
-
-For a listed release, the SDK checks the SHA-256 of the description bytes against the release entry before parsing JSON. A missing digest or mismatch prevents reading the description. This requires Web Crypto (HTTPS or localhost in browsers). Use a trusted source for the release list. An unlisted commit has no reference hash, so the SDK checks its metadata and exposes `hash` as undefined. The SDK never downloads data files for verification.
-
-## Direct dependencies
-
-```ts
-const upstream = await dataset.dependencies();
-for (const dependency of Object.values(upstream)) {
-  if (dependency) console.log(dependency.name, dependency.version, dependency.catalogUrl);
+let total = 0;
+for await (const batch of (await db.query(sql)).batches()) {
+  total += batch.rows;
 }
+console.log(total);
 ```
 
-Entries are keyed by their local names in the published manifest's `fdl:dependencies`. Each exposes the dataset ID, root URL, version, commit and declared hash. HTTP(S) pins include a candidate catalog URL. Local `file://` pins have no catalog URL and the SDK never opens local files. A package without data dependencies returns an empty object. External identifier definitions stay in the description.
+Each column has `values`. A zero in an optional `valid` bitmap marks a null at that index. Ordinary arrays store nulls directly. Integer results may be `bigint`. Convert them to strings before JSON serialization if necessary.
 
-The publisher has already locked these versions. The SDK reads the pins without fetching upstream packages, verifying their hashes or checking their current availability. To follow another level, validate the upstream HTTP(S) URL and call `resolve(dependency.url, { version: dependency.commit })` with that host's credentials.
+## Serve a count from Cloudflare Workers
 
-## Read a table with an Iceberg client
+Use this module as the Worker entry point. With compatibility date `2026-01-01`, a GET returns `[{"n":1965}]`. Keep the connection within a single request. The query signal remains active while consuming the result. A connection signal applies only to setup.
 
-Use a pinned catalog URL from `resolve()`. Install Icebird separately to call it directly.
+```js
+import { connect } from "@queria-io/fdl";
 
-```ts
-import { icebergResolver, resolve } from "@queria-io/fdl";
-import { icebergManifests } from "icebird";
-
-const dataset = await resolve("https://data.queria.io/datasets/queria/reinfolib/", { version: "1.4.2" });
-const resolver = await icebergResolver(dataset.catalogUrl);
-const metadata = await resolver.load("real_estate.land_prices");
-const manifests = await icebergManifests({ metadata, resolver });
+export default {
+  async fetch(request) {
+    const db = await connect("https://data.queria.io/datasets/queria/lg_code/", {
+      version: "1.2.0",
+      signal: request.signal,
+    });
+    const result = await db.query('SELECT COUNT(*) AS n FROM "main.mart_lg_code"', {
+      signal: request.signal,
+    });
+    return Response.json(await result.toArray());
+  },
+};
 ```
 
-The resolver accepts `token`, `fetch` and `signal`. It starts two speculative Avro reads alongside the table request. Set `prefetchMetadata: false` to disable this. SQL connections opt in with `connect(url, { prefetchMetadata: true })`, also per source in a join. Unusual layouts can cost two wasted requests. Large objects can require extra range reads. Iceberg metadata still determines the paths to use.
+## Authentication and cancellation
 
-For an HTTP store with `id`, `text`, `size` and `range`, create one `const wrap = metadataCache()` per access policy and use `wrap(store)` for each request. The ID must uniquely identify the dataset and access scope. Ranges must stop at EOF. Only completed table definitions and Avro bytes are reused, for up to 30 seconds, 16 entries and 256 KiB per entry. An unidentified store passes through unchanged. Do not share private caches between users.
+Pass `token` and optionally `fetch` per source over HTTPS. Keep private tokens on the server. A custom fetch receives an absolute URL and request options. Preserve authorization, manual redirects, HEAD, Range and the abort signal. Cancel a superseded query with an AbortController. Synchronous decoding can continue until the next cancellation check. Reopen when permissions change and isolate caches by user.
 
-Alternatively pass the public catalog URL directly to Icebird.
+## Performance and precision
 
-```ts
-import { restCatalogConnect, restCatalogLoadTable } from "icebird";
+Reuse the connection for related queries. Each pinned reader caches table metadata, Avro objects and up to 4 MiB of other byte ranges (1,024 entries). SQL runs on each call. The following options are off by default and apply per source.
 
-const catalog = await restCatalogConnect({ url: dataset.catalogUrl });
-const table = await restCatalogLoadTable(catalog, { namespace: "real_estate", table: "land_prices" });
-console.log(table.metadata.location);
-```
-
-## Migration and development
-
-Import from the package root. Replace 0.35 file readers with SQL for relational queries. SQL does not expose physical row offsets. Use the v2 CLI layout described in the [reader design](design/package-reader.md). The [generic Icebird context experiment](experiments/sql/README.md) remains separate.
-
-Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm test:v2` and `bash test/pack.sh`. The last command installs a packed copy in a temporary directory.
-
-The offline suite checks request counts and response bytes for cold, repeated and changed filters. To check four queries against pinned public datasets, run `pnpm build && node test/live-performance.mjs`. This optional check needs network access. It validates ordered result digests and cold read budgets against the 0.36.0 baseline, then requires zero additional requests on repeat. Connection costs are reported separately. Timings are diagnostic because network latency varies.
-
-## Staging a release
-
-Run `Stage npm release` manually from `main`. Enter the base version as `X.Y.Z` without a suffix. Leave the commit blank to use the main commit at dispatch, or supply a full lowercase commit SHA from its history. The selected source must pass the current package export checks.
-
-| Channel | Example base | Version staged |
+| Option | When to try it | Cost |
 | --- | --- | --- |
-| `next` (default) | `0.37.0` | `0.37.0-next.0`, then `0.37.0-next.1` after publication |
-| `latest` (explicit) | `0.37.0` | `0.37.0` |
+| `coalesceRanges` | Combine concurrent reads on one Parquet file handle | More bytes across gaps |
+| `prefetchMetadata` | Start two speculative Avro reads with the table request | Up to two wasted requests |
+| `sortCacheBytes` | Reuse sort keys and ranks between pages | Extra first-page work and memory |
 
-The base must exceed all published stable versions. Each preview uses one more than the largest published `next.N` for that base. Pending approvals are absent from the published history. Finish or discard a pending stage before requesting another preview of the same base.
+The sort budget estimates retained index size, not total memory. One completed index serves both directions. Changing the table, key or filter can rebuild it. Eligible queries use a single table with known live row count, plain columns or a star, one unqualified int, long or string sort key, and a limit of 1–4,096 with optional offset. One comparison of an unqualified int, long or string column with a matching literal is allowed. Other queries and over-budget indexes use regular SQL. Missing display columns still require reads.
 
-The workflow sets the version and tag in a temporary checkout, tests the packed SDK and stages that same tarball. No version bump commit is required. Check the source SHA, version and channel in the run summary before approving each publication separately on npm. Install a published preview with `npm install @queria-io/fdl@next`.
+SQL support follows Squirreling. Exact comparisons use unscaled integers and epoch microseconds. Projected decimals are fixed-point strings and timestamps are millisecond JavaScript Dates. Operations such as SUM and AVG on exact columns throw. Queries using decimals or comparing, grouping or ordering timestamps require a single SELECT. For joins, use explicit columns and ON, avoid duplicate column names across tables and omit USING and stars. Simply projecting a timestamp in the outer SELECT does not impose this restriction.
+
+## Advanced access and migration
+
+- `icebergResolver` supplies an Icebird resolver for a pinned catalog. It prefetches metadata by default. Set `prefetchMetadata` to false to disable it. Other Iceberg clients need their own credentials.
+- `metadataCache()` wraps stores with `id`, `text`, `size` and `range`. Use one wrapper per access policy, unique IDs per dataset and access scope, and stop ranges at EOF. Only completed table definitions and Avro reads are shared for up to 30 seconds, 16 entries and 256 KiB per entry. Stores without an ID pass through.
+- Since 0.36, import SQL functions from the package root. SQL has no physical row offsets. Keep applications requiring the old file readers on exactly 0.35.0 until migrated.
+- See the [reader design](design/package-reader.md), [local fixtures](test/v2/README.md) and [release workflow](.github/workflows/release.yml). Contributors run `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm test:v2` and `bash test/pack.sh`. The optional `node test/live-performance.mjs` checks public results and network budgets after a build.
+
+### Release staging for maintainers
+
+On a push to main, CI checks the package and uses Conventional Commits to determine whether to create a release and stage it for approval. To stage a preview or select a specific commit, run **Stage npm release** manually from main. Enter a stable base version higher than the published stable versions. Leave the commit blank for the dispatch SHA or specify a full lowercase SHA from its history.
+
+The default channel is `next`. For a given base the first preview ends in `-next.0`, followed by the next published sequence number. Pending approvals do not appear in the registry. Approve or discard them before staging again. Choose `latest` explicitly for a stable release. Verify the source SHA, version and channel in the run summary before approving the tested tarball on npm.

@@ -33,10 +33,16 @@ export type RequestOptions = Cancellation & {
   token?: string;
 };
 
-export type ResolveOptions = RequestOptions & {
-  /** latest, a numeric version or range, or a commit ID. */
-  version?: string;
+export type RegistryOptions = {
+  /** Base URL for owner/dataset names. Defaults to Queria. */
+  registry?: string;
 };
+
+export type ResolveOptions = RequestOptions &
+  RegistryOptions & {
+    /** latest, a numeric version or range, or a commit ID. */
+    version?: string;
+  };
 
 export type Release = {
   readonly version: string;
@@ -92,6 +98,16 @@ export function datasetRoot(url: string): string {
   )
     throw new FdlError("expected an HTTP(S) dataset URL without credentials, query or fragment");
   return root.href.endsWith("/") ? root.href : root.href + "/";
+}
+
+// Only caller-provided references can be names. Pins and trusted roots must stay URLs.
+function packageRoot(ref: string, registry = "https://data.queria.io/datasets/") {
+  if (ref.includes("://")) return { root: datasetRoot(ref) };
+  const match = /^([a-z0-9_][a-z0-9_.-]*\/[a-z0-9_][a-z0-9_.-]*)(?:@([^@]+))?$/i.exec(ref);
+  if (!match) throw new FdlError("expected owner/dataset or a dataset URL");
+  const [, name, version] = match;
+  if (version !== undefined && !COMMIT.test(version)) matches(version);
+  return { root: datasetRoot(registry) + name + "/", version };
 }
 
 export function authInit(token?: string, signal?: AbortSignal): RequestInit {
@@ -290,8 +306,12 @@ async function versionList(
 }
 
 /** All releases in catalog order, including withdrawn and expired entries. */
-export async function versions(url: string, options: RequestOptions = {}): Promise<Release[]> {
-  const root = datasetRoot(url);
+export async function versions(
+  ref: string,
+  options: RequestOptions & RegistryOptions = {},
+): Promise<Release[]> {
+  const { root, version } = packageRoot(ref, options.registry);
+  if (version !== undefined) throw new FdlError("versions expects an unversioned package name");
   const { list } = await versionList(root, options);
   return list.map((entry) => ({
     version: entry["fdl:version"],
@@ -313,9 +333,11 @@ async function verify(bytes: ArrayBuffer, expected: string) {
 }
 
 /** Resolve a version once. A published version needs just the version list. */
-export async function resolve(url: string, options: ResolveOptions = {}): Promise<Dataset> {
-  const { version = "latest", token, fetch: request = globalThis.fetch } = options;
-  const root = datasetRoot(url);
+export async function resolve(ref: string, options: ResolveOptions = {}): Promise<Dataset> {
+  const { root, version: suffix } = packageRoot(ref, options.registry);
+  if (suffix !== undefined && options.version !== undefined)
+    throw new FdlError("choose either @version or the version option");
+  const { version = suffix ?? "latest", token, fetch: request = globalThis.fetch } = options;
   const byCommit = COMMIT.test(version);
   const { list, id } = await versionList(root, options, byCommit);
   const entry = byCommit ? list.find((v) => v["fdl:commit"] === version) : select(list, version);

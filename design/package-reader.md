@@ -8,6 +8,12 @@ An application can open several tables at the same dataset version, even if the 
 
 The [FDL CLI](https://github.com/queria-io/fdl) creates commits, locks inputs, publishes releases and manages retention. FDL JS provides a read-only package resolver (`resolve()`) and adds SQL to the same resolved package with `connect()`.
 
+## Package names
+
+`resolve` and `connect` expand `owner/dataset` under `https://data.queria.io/datasets/` by default. Use a suffix such as `@1.2.1` or the version option, never both. `versions` takes the unversioned name. Each name segment starts with an ASCII letter, digit or underscore and also permits dots and hyphens after the first character.
+
+An explicit URL wins over registry settings. For names, choose the source registry, then the connection registry, then Queria. Contact only the selected host. Each source can be a string or an object with a name or URL in `url`. Dependency pins and trusted roots still require URLs.
+
 ## What a reader can rely on
 
 1. Resolve a dataset root and a release selector once. Exclude unavailable releases. An explicit unavailable version must fail. Return the selected version, commit and `<root>/rest/<commit>`. A dataset commit groups tables that can each have their own snapshot ID. Resolve again to follow updates.

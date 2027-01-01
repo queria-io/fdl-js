@@ -12,6 +12,7 @@ import {
   resolve,
   type RequestOptions,
   type ResolveOptions,
+  type RegistryOptions,
 } from "./repo.js";
 import { wrapResult, type SqlResult } from "./result.js";
 import { type RangeOptions } from "./transport.js";
@@ -63,11 +64,11 @@ export function connect(
   options?: ResolveOptions & RangeOptions & SortOptions,
 ): Promise<Connection>;
 export function connect(
-  sources: Readonly<Record<string, DatasetSource>>,
-  options?: Cancellation,
+  sources: Readonly<Record<string, DatasetSource | string>>,
+  options?: Cancellation & RegistryOptions,
 ): Promise<MultiConnection>;
 export async function connect(
-  input: string | Readonly<Record<string, DatasetSource>>,
+  input: string | Readonly<Record<string, DatasetSource | string>>,
   options: ResolveOptions & RangeOptions & SortOptions = {},
 ): Promise<Connection | MultiConnection> {
   if (typeof input === "string") {
@@ -78,20 +79,29 @@ export async function connect(
   const entries = Object.entries(input);
   if (!entries.length || entries.some(([alias]) => !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(alias)))
     throw new FdlError("Expected one or more valid dataset aliases");
-  const opened = new Map<DatasetSource, ReturnType<typeof open>>();
+  const opened = new Map<DatasetSource | string, ReturnType<typeof open>>();
   const datasets: Record<string, Dataset> = Object.create(null);
   const readers = new Map<string, Reader>();
   await Promise.all(
-    entries.map(async ([alias, source]) => {
-      let pending = opened.get(source);
+    entries.map(async ([alias, inputSource]) => {
+      let pending = opened.get(inputSource);
       if (!pending) {
+        const source = typeof inputSource === "string" ? { url: inputSource } : inputSource;
         const signal =
           options.signal && source.signal
             ? AbortSignal.any([options.signal, source.signal])
             : (options.signal ?? source.signal);
-        pending = open({ ...source, signal });
+        pending = open(
+          "from" in source
+            ? { ...source, signal }
+            : {
+                ...source,
+                registry: source.registry === undefined ? options.registry : source.registry,
+                signal,
+              },
+        );
+        opened.set(inputSource, pending);
       }
-      opened.set(source, pending);
       const { dataset, reader } = await pending;
       datasets[alias] = dataset;
       readers.set(alias, reader);

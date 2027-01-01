@@ -246,3 +246,43 @@ it("keeps a description without table paths pinned when a new release appears", 
     root + last.path,
   ]);
 });
+
+it("resolves package names at Queria or an explicit registry and preserves direct URLs", async () => {
+  const fetch = vi.fn(async (_url: string) => Response.json(list));
+  const fixed = await resolve("owner/some.data@1.0.0", { fetch });
+  expect(fixed.version).toBe("1.0.0");
+  expect(fixed.catalogUrl).toBe(
+    "https://data.queria.io/datasets/owner/some.data/rest/" + fixed.commit,
+  );
+  await versions("owner/data", { fetch });
+  await resolve("owner/data@^2", { fetch, registry: root.slice(0, -1) });
+  await resolve(root, { fetch, registry: "invalid" });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "https://data.queria.io/datasets/owner/some.data/datapackage.json",
+    "https://data.queria.io/datasets/owner/data/datapackage.json",
+    root + "owner/data/datapackage.json",
+    root + "datapackage.json",
+  ]);
+});
+
+it("rejects malformed names before sending tokens and never retries another registry", async () => {
+  const fetch = serve();
+  for (const ref of [
+    "a/..",
+    "../data",
+    "a/%2e",
+    "a/b?",
+    "a/b#",
+    "a/b/c",
+    "a/b@",
+    "a/b@x",
+    "a/b@1.2.1@1.2.1",
+  ])
+    await expect(resolve(ref, { token: "test" })).rejects.toThrow(FdlError);
+  await expect(resolve("a/b@1.0.0", { version: "latest" })).rejects.toThrow(FdlError);
+  await expect(versions("a/b@1.0.0")).rejects.toThrow(FdlError);
+  await expect(resolve("a/b", { registry: "" })).rejects.toThrow(FdlError);
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(resolve("a/b", { registry: root })).rejects.toThrow("404");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([root + "a/b/datapackage.json"]);
+});

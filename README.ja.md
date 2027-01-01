@@ -4,6 +4,10 @@
 
 FDL JS は、[FDL](https://github.com/queria-io/fdl) でバージョンを管理するデータセットを SQL で読み取る JavaScript ライブラリです。Node.js、ブラウザ、Cloudflare Workers で使えます。Icebird が Iceberg テーブルを読み、Squirreling が SQL を実行します。データベースサーバーや DuckDB-Wasm の準備は不要です。
 
+## 名前で開く（開発版）
+
+開発版では `await connect("queria/calendar@1.2.1")` や `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })` と書けます。既定では名前を Queria に送ります。社内の配信先なら第2引数に `{ registry: "https://example.org/packages/" }` を指定してください。URL を直接渡すとその配信先に接続します。以下は公開版 0.37.1 の URL 指定の例です。
+
 ## 公開データの行数を数える
 
 Node.js のプロジェクトで、このガイドの動作確認に使ったバージョンをインストールします。

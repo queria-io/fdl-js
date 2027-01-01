@@ -129,3 +129,32 @@ it("checks aliases before table reads and reuses identical sources", async () =>
   ).rejects.toThrow();
   expect(source.fetch).toHaveBeenCalledTimes(2);
 });
+
+it("opens named sources with scoped registries and disallows names in dependency pins", async () => {
+  const fetch = vi.fn(async (path: string) =>
+    Response.json(path.endsWith("datapackage.json") ? list : {}),
+  );
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const db = await connect(
+      {
+        a: "owner/a@1.0.0",
+        b: { url: "owner/b", registry: url },
+        c: { url: "owner/c", registry: undefined },
+      },
+      { registry: "https://example.net/" },
+    );
+    expect(db.datasets.a.catalogUrl).toBe("https://example.net/owner/a/rest/" + pin.commit);
+    expect(db.datasets.b.catalogUrl).toContain(url + "owner/b/rest/");
+    expect(db.datasets.c.catalogUrl).toContain("https://example.net/owner/c/rest/");
+    const single = await connect("owner/a@1.0.0");
+    expect(single.catalogUrl).toBe("https://data.queria.io/datasets/owner/a/rest/" + pin.commit);
+    fetch.mockClear();
+    await expect((await parent({ url: "owner/data" })).dependencies()).rejects.toThrow(
+      "invalid dataset URL",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

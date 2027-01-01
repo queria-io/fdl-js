@@ -21,7 +21,7 @@ const pin = (index: number) => {
 const history = pin(0);
 const current = pin(2);
 const lock = { lockfileVersion: 2, dependencies: { history, current } };
-const pkg = { "fdl:dependencies": { history: history.requested, current: current.requested } };
+const pkg = { dependencies: { history: history.requested, current: current.requested } };
 
 function serve(custom: Record<string, Buffer> = {}) {
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
@@ -64,7 +64,7 @@ it("pins a name even when a newer release meets the same condition", async () =>
     expect(path.startsWith(root)).toBe(true);
     return fetch(url + path.slice(root.length), init);
   });
-  const pkg = { "fdl:dependencies": { demo: requested } };
+  const pkg = { dependencies: { demo: requested } };
   const lock = { lockfileVersion: 2, dependencies: { demo: { ...history, url: root, requested } } };
   expect(
     (await connect({ package: pkg }, { registry: "https://other.invalid/" })).datasets.demo.version,
@@ -106,17 +106,17 @@ it("checks all inputs before requests and never treats project data as fetch opt
     ).rejects.toThrow(FdlError);
   await expect(connect({ lock: { ...lock, lockfileVersion: 1 } })).rejects.toThrow(FdlError);
   await expect(
-    connect({ lock, package: { "fdl:dependencies": { current: current.requested } } }),
+    connect({ lock, package: { dependencies: { current: current.requested } } }),
   ).rejects.toThrow(/aliases/);
   await expect(
     connect({
       lock,
-      package: { "fdl:dependencies": { ...pkg["fdl:dependencies"], history: "demo/lake@1.0.0" } },
+      package: { dependencies: { ...pkg.dependencies, history: "demo/lake@1.0.0" } },
     }),
   ).rejects.toThrow(/mismatch/);
   await expect(
     connect({
-      package: { "fdl:dependencies": { local: { url: "file:///tmp/", version: "1.0.0" } } },
+      package: { dependencies: { local: { url: "file:///tmp/", version: "1.0.0" } } },
     }),
   ).rejects.toThrow(FdlError);
   expect(fetch).not.toHaveBeenCalled();
@@ -145,4 +145,38 @@ it("continues to accept package and lock as plain source aliases", async () => {
   serve();
   const db = await connect({ package: url, lock: { url } });
   expect(Object.keys(db.datasets).sort()).toEqual(["lock", "package"]);
+});
+
+it("checks every declaration locally but contacts only selected aliases", async () => {
+  const fetch = serve();
+  const requested = { url: "https://unused.example.org/", version: "2.0.1" };
+  const vocabulary = { ...current, url: requested.url, requested };
+  const input = {
+    package: { dependencies: { ...pkg.dependencies, vocabulary: requested } },
+    lock: { ...lock, dependencies: { ...lock.dependencies, vocabulary } },
+    only: ["history", "current"],
+  };
+  const db = await connect(input);
+  expect(Object.keys(db.datasets).sort()).toEqual(["current", "history"]);
+  const rows = await db.query(
+    'SELECT a.i FROM "history.main.gone" a JOIN "current.main.gone" b ON a.i=b.i ORDER BY a.i',
+  );
+  expect((await rows.toArray()).map((r) => Number(r.i))).toEqual([5, 6, 7, 8, 9]);
+  await expect(db.query('SELECT * FROM "vocabulary.main.gone"')).rejects.toThrow(/Unknown dataset/);
+  expect(fetch.mock.calls.every(([path]) => path.startsWith(url))).toBe(true);
+  fetch.mockClear();
+  input.lock.dependencies.vocabulary.hash = "invalid";
+  await expect(connect(input)).rejects.toThrow(/Invalid lock entry/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("rejects legacy sections and invalid selections before network access", async () => {
+  const fetch = serve();
+  for (const key of ["fdl:dependencies", "fdl:definitions", "definitions"]) {
+    await expect(connect({ package: { ...pkg, [key]: {} } })).rejects.toThrow(FdlError);
+    await expect(connect({ lock: { ...lock, [key]: {} } })).rejects.toThrow(FdlError);
+  }
+  for (const only of [[], ["unknown"], ["history", "history"], ["toString"]])
+    await expect(connect({ lock, only })).rejects.toThrow(FdlError);
+  expect(fetch).not.toHaveBeenCalled();
 });

@@ -14,15 +14,15 @@ const pin = {
   commit: "019b57a1-0000-7000-8000-000000000001",
   hash: "sha256:" + "a".repeat(64),
 };
-function source(pins?: unknown) {
+function source(pins?: unknown, legacy = false, extra: Record<string, unknown> = {}) {
   const body = {
     $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
     name: "finance",
     created: "2026-01-01T00:00:00Z",
     "fdl:commit": commit,
     resources: [],
-    "fdl:dependencies": pins,
-    "fdl:definitions": [pin],
+    ...(legacy ? { "fdl:dependencies": pins, "fdl:definitions": [pin] } : { dependencies: pins }),
+    ...extra,
   };
   return vi.fn(async (url: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer parent");
@@ -46,13 +46,27 @@ it("resolves direct pinned catalogs from one shared description without fetching
     catalogUrl: pin.url + "/rest/" + pin.commit,
   });
   expect(deps.industry?.catalogUrl).toBe("https://data.example.org/i/rest/" + pin.commit);
-  metadata["fdl:dependencies"] = [];
+  metadata.dependencies = [];
   expect((await db.dependencies()).company).toEqual(deps.company);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it("does not treat definitions as data dependencies", async () => {
-  const db = await resolve(root, { token: "parent", fetch: source() });
+it.each(["fdl:dependencies", "fdl:definitions"])(
+  "rejects published pins mixed with %s",
+  async (key) => {
+    const fetch = source([pin], false, { [key]: [pin] });
+    const db = await resolve(root, { token: "parent", fetch });
+    await expect(db.dependencies()).rejects.toThrow(/Conflicting dependency lists/);
+  },
+);
+
+it("keeps reading direct data pins from earlier published releases", async () => {
+  const db = await resolve(root, { token: "parent", fetch: source([pin], true) });
+  expect((await db.dependencies()).company?.commit).toBe(pin.commit);
+});
+
+it("does not treat legacy definitions as data dependencies", async () => {
+  const db = await resolve(root, { token: "parent", fetch: source(undefined, true) });
   expect(Object.keys(await db.dependencies())).toEqual([]);
 });
 

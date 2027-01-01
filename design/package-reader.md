@@ -23,9 +23,13 @@ An explicit URL wins over registry settings. For names, choose the source regist
 
 ## Project inputs
 
-Source `fdl:dependencies` maps aliases to `owner/name@requirement` or `{url,version}`. Stored names always refer to Queria, independently of connection registry settings. Project files cannot supply tokens or request options. Published manifest dependencies use a separate format.
+Source `dependencies` maps aliases to `owner/name@requirement` or `{url,version}`. Stored names always refer to Queria, independently of connection registry settings. Project files cannot supply tokens or request options. Published manifest dependencies use a separate format.
 
 `connect({ lock })` opens the `dependencies` of a version 2 lockfile. Each entry has six fields: `requested`, `url`, `id`, `version`, `commit`, and `hash`. With `connect({ package: pkg, lock })` the SDK also compares aliases and declarations. It validates declarations, URLs and version constraints before network access. It checks the pinned release status, commit, hash and ID and verifies the description bytes before opening each catalog. When the release list omits the ID, the verified description must provide it.
+
+Declare vocabulary packages like any other dependency. Reject retired dependency or definition sections in project files before network access. Published commits use an array of named pins in `dependencies`. Readers still accept `fdl:dependencies` from earlier commits.
+
+`only` selects aliases to connect. After validating all local declarations and lock entries, check release status and descriptions and open catalogs only for selected aliases. Other hosts receive no requests, and their aliases are unavailable in SQL. Omitting `only` opens all dependencies.
 
 ## SQL execution
 

@@ -14,9 +14,13 @@ import {
 
 // JSON imports widen lockfileVersion to number. Validate at the boundary before any fetch.
 type Document = Readonly<Record<string, unknown>>;
-export type ProjectInput =
+export type ProjectInput = (
   | { package: Document; lock?: Document }
-  | { lock: Document; package?: Document };
+  | { lock: Document; package?: Document }
+) & {
+  /** Open only these aliases. All declarations and lock entries are still validated locally. */
+  only?: readonly string[];
+};
 
 export function isProject(input: object): input is ProjectInput {
   // Keep ordinary sources with aliases named "lock" or "package" working.
@@ -28,6 +32,7 @@ export function isProject(input: object): input is ProjectInput {
         "dependencies" in value ||
         "$schema" in value ||
         "fdl:dependencies" in value ||
+        "fdl:definitions" in value ||
         !("url" in value || "from" in value)),
   );
 }
@@ -54,13 +59,23 @@ function declaration(value: unknown): Source {
 }
 
 export function projectSources(input: ProjectInput): ProjectSources {
-  const { package: pkg, lock } = input;
-  const deps = pkg?.["fdl:dependencies"];
+  const { package: pkg, lock, only } = input;
+  if (
+    isRecord(pkg) &&
+    ("fdl:dependencies" in pkg || "fdl:definitions" in pkg || "definitions" in pkg)
+  )
+    throw new FdlError("Move all declarations to dependencies and regenerate the lockfile");
+  const deps = pkg?.dependencies;
   const entries = lock?.dependencies;
   if (
-    Object.keys(input).some((key) => key !== "package" && key !== "lock") ||
+    Object.keys(input).some((key) => key !== "package" && key !== "lock" && key !== "only") ||
     ("package" in input && !isRecord(deps)) ||
-    ("lock" in input && (lock?.lockfileVersion !== 2 || !isRecord(entries)))
+    ("lock" in input &&
+      (lock?.lockfileVersion !== 2 ||
+        !isRecord(entries) ||
+        Object.keys(lock).some(
+          (key) => !["$schema", "lockfileVersion", "dependencies"].includes(key),
+        )))
   )
     throw new FdlError("Expected a source package or a version 2 lockfile");
   const sources: Record<string, Source> = Object.create(null);
@@ -110,6 +125,17 @@ export function projectSources(input: ProjectInput): ProjectSources {
     }
     sources[name] = { url, version };
     pins.set(name, { id, commit, hash, version });
+  }
+  if (only !== undefined) {
+    if (!Array.isArray(only) || !only.length || new Set(only).size !== only.length)
+      throw new FdlError("Expected a nonempty list of distinct aliases in only");
+    const selected: Record<string, Source> = Object.create(null);
+    for (const name of only) {
+      if (typeof name !== "string" || !Object.hasOwn(sources, name))
+        throw new FdlError("Unknown dependency alias in only");
+      selected[name] = sources[name];
+    }
+    return { sources: selected, pins };
   }
   return { sources, pins };
 }

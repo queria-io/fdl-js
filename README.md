@@ -10,7 +10,7 @@ The development build accepts `await connect("queria/calendar@1.2.1")` and `awai
 
 ## Open project dependencies (development build)
 
-Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": "queria/calendar@^1.2.1"` under `fdl:dependencies` and its matching lock.
+Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": "queria/calendar@^1.2.1"` under `dependencies` and its matching lock.
 
 ```js
 import { connect } from "@queria-io/fdl";
@@ -23,6 +23,8 @@ console.log(await result.toArray());
 ```
 
 Use `connect({ package: pkg })` to resolve the declarations at connection time, or `connect({ lock })` to open the pinned versions. With both, the SDK also checks aliases and declarations before making requests. Join dependencies using `"alias.namespace.table"` in SQL.
+
+Declare data and vocabulary packages in the same `dependencies` map. Use `connect({ package: pkg, lock, only: ["dates"] })` to open only the inputs needed for SQL. The SDK checks all entries locally and contacts just the selected aliases. Omit `only` to open all dependencies.
 
 Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 

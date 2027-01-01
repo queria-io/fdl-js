@@ -10,7 +10,7 @@ FDL JS は、[FDL](https://github.com/queria-io/fdl) でバージョンを管理
 
 ## プロジェクトの依存関係を開く（開発版）
 
-ソースの `datapackage.json` と `lockfileVersion: 2` の `fdl-lock.json` を読み込めます。例では `fdl:dependencies` に `"dates": "queria/calendar@^1.2.1"` を宣言し、対応するロックを用意します。
+ソースの `datapackage.json` と `lockfileVersion: 2` の `fdl-lock.json` を読み込めます。例では `dependencies` に `"dates": "queria/calendar@^1.2.1"` を宣言し、対応するロックを用意します。
 
 ```js
 import { connect } from "@queria-io/fdl";
@@ -23,6 +23,8 @@ console.log(await result.toArray());
 ```
 
 `connect({ package: pkg })` は宣言に合う版を接続時に選び、`connect({ lock })` は固定した版を開きます。両方を渡すと通信前に別名と宣言の一致も確認します。複数の依存先は SQL で `"別名.名前空間.表"` と書いて結合できます。
+
+データの入力と語彙の参照先は同じ `dependencies` に宣言します。SQL に必要な依存先だけを開くには `connect({ package: pkg, lock, only: ["dates"] })` を使います。全項目の形式と宣言の一致をローカルで検査し、指定した別名だけに接続します。省略するとすべて開きます。
 
 信頼するプロジェクトだけを読み込んでください。この方法は公開 HTTP(S) の依存先に接続します。宣言に書かれた名前は Queria を指します。別の配信先には `{ "url": "https://example.org/data/", "version": "^1" }` を使います。配信元の URL を含む JSON 全体をブラウザに配布できるか確認してください。
 

@@ -250,10 +250,15 @@ function localUrl(url: string) {
 }
 
 function dependencies(manifest: Manifest) {
-  const pins = manifest["fdl:dependencies"];
+  if (
+    "dependencies" in manifest &&
+    ("fdl:dependencies" in manifest || "fdl:definitions" in manifest)
+  )
+    throw new FdlError("Conflicting dependency lists");
+  const pins = "dependencies" in manifest ? manifest.dependencies : manifest["fdl:dependencies"];
   const entries: Record<string, Dependency> = Object.create(null);
   if (pins !== undefined) {
-    if (!Array.isArray(pins)) throw new FdlError("invalid fdl:dependencies");
+    if (!Array.isArray(pins)) throw new FdlError("invalid dependencies");
     for (const pin of pins) {
       if (!isRecord(pin)) throw new FdlError("invalid dependency");
       const { name, id, url, version, commit, hash } = pin;

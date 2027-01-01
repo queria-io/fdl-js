@@ -477,3 +477,38 @@ describe("exact decimal aggregates", () => {
     ).rejects.toThrow(FdlError);
   });
 });
+
+it("streams parallel sums with different scales through several CTE projections", async () => {
+  const rows =
+    await select(`WITH __fdl_totals AS (SELECT amount, wide, id FROM "main.precise" WHERE id IN (1,2,3)),
+ s AS (SELECT SUM(amount) AS revenue, SUM(wide) AS balance FROM __fdl_totals),
+ p AS (SELECT revenue AS a, balance AS b FROM s)
+ SELECT a, b FROM p`);
+  expect(rows).toEqual([
+    { a: "2469135780246912.04", b: "2469135780246913578024691356.0000000004" },
+  ]);
+});
+
+it("streams a composite key with qualified columns and a projected alias", async () => {
+  const rows =
+    await select(`WITH s AS (SELECT id AS yr, id AS company, amount FROM "main.precise" WHERE id IN (1,2,3))
+ SELECT h.company AS c, h.yr, SUM(h.amount) AS n FROM s h GROUP BY h.company,h.yr ORDER BY c`);
+  expect(rows).toEqual([
+    { c: 1n, yr: 1n, n: "1234567890123456.01" },
+    { c: 3n, yr: 3n, n: "1234567890123456.03" },
+  ]);
+});
+
+it.each([
+  'WITH a AS (SELECT id, SUM(amount) AS n FROM "main.precise" GROUP BY id) SELECT SUM(n) AS total FROM a',
+  'SELECT SUM(amount) AS total FROM "main.precise" GROUP BY id, stamp',
+  'SELECT SUM(amount) AS total FROM "main.precise" GROUP BY id + 1',
+  'SELECT SUM(DISTINCT amount) AS total FROM "main.precise"',
+  'SELECT id, SUM(amount) AS total FROM "main.precise"',
+  'SELECT SUM(amount) AS total FROM "main.precise" ORDER BY total',
+])("rejects unsafe aggregate plans before scanning: %s", async (sql) => {
+  const keys = serve(undefined, "precise");
+  const db = await connect(root, { token: "test" });
+  await expect(db.query(sql)).rejects.toThrow(FdlError);
+  expect(keys.some((key) => /\.(avro|parquet)$/.test(key))).toBe(false);
+});

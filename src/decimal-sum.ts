@@ -1,15 +1,9 @@
-import type { Statement, SqlPrimitive } from "squirreling";
-import { FdlError } from "./repo.js";
-import { fixed } from "./decimal.js";
+import type { Statement, WithStatement, SelectStatement } from "squirreling";
+import { streamSum, unsupported } from "./stream-sum.js";
 
-// Squirreling's SUM coerces to Number. Keep the unscaled integers in ARRAY_AGG
-// until projection. A pending total must never enter another SQL expression.
+// A projected total still carries its scale, even through an alias or LAG.
 type Value = { scale: number; total: boolean } | "timestamp" | undefined;
 type Scope = Map<string, Value>;
-
-function unsupported(): never {
-  throw new FdlError("Unsupported SQL for exact precision in DECIMAL SUM");
-}
 
 export function decimalSumPlan(
   statement: Statement,
@@ -21,24 +15,34 @@ export function decimalSumPlan(
     const kind = exact(name);
     base.set(name, kind && kind !== "timestamp" ? { ...kind, total: false } : kind);
   }
-  let summed = false;
-  const read = (node: Statement, scopes: Map<string, Scope>): Scope => {
+  let stage: SelectStatement | undefined;
+  let prior: WithStatement["ctes"] = [];
+  const reserved = new Set<string>();
+  const read = (
+    node: Statement,
+    scopes: Map<string, Scope>,
+    visible: WithStatement["ctes"],
+  ): Scope => {
     if (node.type === "with") {
       const local = new Map(scopes);
+      const priorCtes = [...visible];
       for (const cte of node.ctes) {
         const name = cte.name.toLowerCase();
         if (local.has(name)) unsupported();
-        local.set(name, read(cte.query, local));
+        reserved.add(name);
+        local.set(name, read(cte.query, local, priorCtes));
+        priorCtes.push(cte);
       }
-      return read(node.query, local);
+      return read(node.query, local, priorCtes);
     }
     if (node.type !== "select" || !node.from || node.joins.length || node.distinct || node.having)
       unsupported();
+    if (node.from.type === "table") reserved.add(node.from.table.toLowerCase());
     const input =
       node.from.type === "table"
         ? (scopes.get(node.from.table.toLowerCase()) ?? base)
         : node.from.type === "subquery"
-          ? read(node.from.query, scopes)
+          ? read(node.from.query, scopes, visible)
           : unsupported();
     const output: Scope = new Map();
     const add = (name: string, value: Value) => {
@@ -82,8 +86,9 @@ export function decimalSumPlan(
           unsupported();
         const value = lookup(arg.name);
         if (!value || value === "timestamp" || value.total) unsupported();
-        expr.funcName = "ARRAY_AGG";
-        summed = true;
+        if (stage && stage !== node) unsupported();
+        stage = node;
+        prior = [...visible];
         add(alias, { ...value, total: true });
       } else if (
         expr.type === "window" &&
@@ -104,24 +109,24 @@ export function decimalSumPlan(
         add(alias, undefined);
       }
     }
+    if (node.groupBy.length && stage !== node) unsupported();
     ordinary(node.where);
-    ordinary(node.groupBy);
+    for (const key of node.groupBy) {
+      if (key.type !== "identifier" || lookup(key.name)) unsupported();
+      if (
+        key.prefix &&
+        key.prefix !==
+          (node.from.alias ?? (node.from.type === "table" ? node.from.table : undefined))
+      )
+        unsupported();
+    }
     ordinary(node.orderBy);
     return output;
   };
   const rewritten = structuredClone(statement);
-  const columns = read(rewritten, new Map());
-  if (!summed) unsupported();
-  return { rewritten, columns };
-}
-
-export function decimalTotal(values: SqlPrimitive, scale: number) {
-  if (!Array.isArray(values)) unsupported();
-  let total: bigint | null = null;
-  for (const value of values) {
-    if (value === null) continue;
-    if (typeof value !== "bigint") unsupported();
-    total = (total ?? 0n) + value;
-  }
-  return total === null ? null : fixed(total, scale);
+  const columns = read(rewritten, new Map(), []);
+  if (!stage) unsupported();
+  let relation = "__fdl_totals";
+  while (reserved.has(relation)) relation += "_";
+  return { rewritten, columns, relation, source: streamSum(stage, prior, relation) };
 }

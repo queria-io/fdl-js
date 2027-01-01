@@ -6,7 +6,7 @@ import {
   type QueryResults,
   type SqlPrimitive,
 } from "squirreling";
-import { decimalSumPlan, decimalTotal } from "./decimal-sum.js";
+import { decimalSumPlan } from "./decimal-sum.js";
 import { fixed } from "./decimal.js";
 import { FdlError } from "./repo.js";
 import type { Metadata } from "./catalog.js";
@@ -314,6 +314,7 @@ export function precisionPlan(sql: string, statement: Statement, tables: Metadat
       : (named.get(name) ?? (star ? exact(name) : undefined));
   return {
     exact: kinds.size > 0,
+    sums,
     rewritten: sums?.rewritten ?? (list.length ? apply(sql, list) : undefined),
     project(result: QueryResults): QueryResults {
       if (!result.columns.some(show)) return result;
@@ -328,8 +329,6 @@ export function precisionPlan(sql: string, statement: Statement, tables: Metadat
               const kind = show(name);
               const value = row.resolved ? row.resolved[name] : await row.cells[name]();
               if (!kind || value == null) values[name] = value;
-              else if (kind !== "timestamp" && "total" in kind && kind.total)
-                values[name] = decimalTotal(value, kind.scale);
               else if (typeof value !== "bigint") throw new FdlError("Lost precision in " + name);
               else if (kind === "timestamp") {
                 const date = new Date(

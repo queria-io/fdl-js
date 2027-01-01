@@ -180,7 +180,11 @@ The sort budget estimates retained index size, not total memory. One completed i
 
 SQL support follows Squirreling. Exact comparisons use unscaled integers and epoch microseconds. Projected decimals are fixed-point strings and timestamps are millisecond JavaScript Dates. Except for the SUM case below, queries using decimals or comparing, grouping or ordering timestamps require a single SELECT. For joins, use explicit columns and ON, avoid duplicate column names across tables and omit USING and stars. Simply projecting a timestamp in the outer SELECT does not impose this restriction.
 
-For one table, `SUM(amount) AS total` preserves the DECIMAL scale and returns a fixed-point string. It skips NULLs and returns NULL for empty or all-NULL input. You can rename columns through CTEs and FROM subqueries and filter or group by ordinary columns. Give the sum an alias. Arithmetic and sorting on the total, AVG and joins are unsupported in this plan. Memory grows with the number of input values buffered for grouping.
+For a single table, `SUM(amount) AS total` returns a fixed-point string at the column's original scale. NULLs are skipped. An all-NULL group returns NULL. Empty input returns a single NULL total without grouping and no rows with grouping.
+
+You can group by several ordinary columns (`GROUP BY company, yr`) and compute multiple aliased DECIMAL sums in the same SELECT. The reader keeps one running total per group and sum. Many distinct keys can still use substantial memory.
+
+CTEs and FROM subqueries may rename columns across multiple steps, including a subsequent `LAG(total) OVER (ORDER BY yr)`. Only one step may aggregate. A second SUM over totals, grouping expressions, DISTINCT, FILTER on SUM, AVG, joins and arithmetic, comparisons or sorting on totals are rejected in this plan.
 
 ## Advanced access and migration
 

@@ -202,6 +202,11 @@ function queryWith(route: (ref: string) => { reader: Reader; table: string }): Q
       ),
     );
     signal?.throwIfAborted();
-    return wrapResult(plan.project(executeSql({ tables, query: execution, signal })));
+    const inputsWithTotals = plan.sums
+      ? { ...tables, [plan.sums.relation]: plan.sums.source(tables, signal) }
+      : tables;
+    return wrapResult(
+      plan.project(executeSql({ tables: inputsWithTotals, query: execution, signal })),
+    );
   };
 }

@@ -1,4 +1,12 @@
-import { tokenizeSql, asyncRow, type QueryResults, type SqlPrimitive } from "squirreling";
+import { qualifiedTableEdits } from "./qualified-tables.js";
+import {
+  tokenizeSql,
+  asyncRow,
+  type Statement,
+  type QueryResults,
+  type SqlPrimitive,
+} from "squirreling";
+import { decimalSumPlan } from "./decimal-sum.js";
 import { fixed } from "./decimal.js";
 import { FdlError } from "./repo.js";
 import type { Metadata } from "./catalog.js";
@@ -167,16 +175,16 @@ const apply = (sql: string, list: Edit[]) =>
 /** timestamptz '...' is not in squirreling's grammar. The integer is the same as for timestamp */
 export const withoutZone = (sql: string) => {
   const tokens = tokenizeSql(sql);
-  return apply(
-    sql,
-    tokens.flatMap((t, i) =>
+  return apply(sql, [
+    ...qualifiedTableEdits(tokens),
+    ...tokens.flatMap((t, i) =>
       t.type === "identifier" &&
       t.value.toLowerCase() === "timestamptz" &&
       tokens[i + 1]?.type === "string"
         ? [{ start: t.positionStart, end: t.positionEnd, text: "timestamp" }]
         : [],
     ),
-  );
+  ]);
 };
 
 const selects = (v: unknown): number =>
@@ -195,7 +203,7 @@ const usesUsing = (statement: Node) =>
 // Examine the parsed query before pruning, expression evaluation or aggregation.
 // Include operands in JOIN USING, subqueries, CTEs, windows and sort expressions.
 // Conservative across table aliases: ambiguous names are blocked, too.
-export function precisionPlan(sql: string, statement: unknown, tables: Metadata[]) {
+export function precisionPlan(sql: string, statement: Statement, tables: Metadata[]) {
   const names = new Set<string>();
   let star = false;
   function visit(node: unknown) {
@@ -268,7 +276,26 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
   // The exact path reads every timestamp as an integer, so it is all or nothing
   if ([...kinds].every(([key, kind]) => kind === "timestamp" && !compared(key))) kinds.clear();
   const exact = (name: string) => kinds.get(name.toLowerCase());
+  const sums =
+    kinds.size &&
+    tables.length === 1 &&
+    (statement.type === "with" ||
+      (statement.type === "select" &&
+        !statement.joins.length &&
+        (selects(statement) > 1 ||
+          statement.columns.some(
+            (c) =>
+              c.type === "derived" &&
+              c.alias &&
+              c.expr.type === "function" &&
+              c.expr.funcName.toUpperCase() === "SUM" &&
+              c.expr.args[0]?.type === "identifier" &&
+              exact(c.expr.args[0].name),
+          ))))
+      ? decimalSumPlan(statement, fields[0], exact)
+      : undefined;
   if (
+    !sums &&
     kinds.size &&
     (!isNode(statement) ||
       statement.type !== "select" ||
@@ -278,11 +305,17 @@ export function precisionPlan(sql: string, statement: unknown, tables: Metadata[
     throw new FdlError(
       "Exact precision requires a single SELECT, and a join that names its columns and joins ON",
     );
-  const { edits: list, named } = edits(sql, statement, exact);
-  const show = (name: string) => named.get(name) ?? (star ? exact(name) : undefined);
+  const { edits: list, named } = sums
+    ? { edits: [], named: sums.columns }
+    : edits(sql, statement, exact);
+  const show = (name: string) =>
+    sums
+      ? sums.columns.get(name.toLowerCase())
+      : (named.get(name) ?? (star ? exact(name) : undefined));
   return {
     exact: kinds.size > 0,
-    rewritten: list.length ? apply(sql, list) : undefined,
+    sums,
+    rewritten: sums?.rewritten ?? (list.length ? apply(sql, list) : undefined),
     project(result: QueryResults): QueryResults {
       if (!result.columns.some(show)) return result;
       const { columns, signal } = result;

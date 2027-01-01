@@ -26,7 +26,9 @@ Use `connect({ package: pkg })` to resolve the declarations at connection time, 
 
 Declare data and vocabulary packages in the same `dependencies` map. Use `connect({ package: pkg, lock, only: ["dates"] })` to open only the inputs needed for SQL. The SDK checks all entries locally and contacts just the selected aliases. Omit `only` to open all dependencies.
 
-Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections.
+
+Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1.0.0" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 
 ## Count rows in a public dataset
 
@@ -98,6 +100,17 @@ console.log(await result.toArray());
 ```
 
 Aliases are case-sensitive. Use ASCII letters, digits and underscores, starting with a letter or underscore. Quote each `"alias.schema.table"` as one name. Sources open concurrently. Reusing the same source object shares its reader. SQL reads only the tables it references.
+
+### Read a named file (development build)
+
+```js
+import { resolve } from "@queria-io/fdl";
+
+const pkg = await resolve("https://example.org/analysis/", { version: "1.0.0" });
+const yaml = await pkg.resource("population").text();
+```
+
+Use the logical name from the published manifest. A package can contain just a model and pinned dependencies. No catalog request is needed for the model. Each call downloads the entire file and verifies its length and SHA-256 using Web Crypto. Choose `bytes()` for binary files, `text()` for UTF-8, or `json()` for JSON. All three accept `{ signal }`. Validate the content before using it to generate SQL.
 
 ### Use a package's direct dependencies
 

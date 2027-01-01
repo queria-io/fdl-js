@@ -21,7 +21,13 @@ An explicit URL wins over registry settings. For names, choose the source regist
 3. Load the pinned description on demand for documentation, constraints, provenance and dependencies. FDL reuses useful Data Package properties without claiming full Data Package 2.0 compliance. Table descriptions omit both `path` and `fdl:files`. Document paths still identify document content. Keep the catalog URL on the resolved dataset. Repeating it in each table would give readers several places to look for the same endpoint.
 4. Read direct dependencies at the commits recorded by the publisher. Keep their identities, versions, URLs and declared hashes available. Listing the pins neither contacts upstream hosts nor proves integrity. Following a dependency requires a separate trust decision and credentials for its root. Never embed tokens in catalog URLs or forward package credentials to another root.
 
+## Named files
+
+`resource(name)` resolves a single file lazily within the pinned manifest. Read only `assets/<sha256>` under the same package root, using its request settings. Reject tables, ambiguous names, invalid paths and incomplete responses. Verify size and digest before decoding. Cache the manifest only. Applications choose how to interpret the file and which dependencies to open.
+
 ## Project inputs
+
+Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections. Apply the same rules to declarations and lockfile requested values. Comparisons allow `=`, `>`, `>=`, `<` and `<=`. Keep [release candidates and expected matches](../test/dependency-versions.json) identical to the CLI fixture.
 
 Source `dependencies` maps aliases to `owner/name@requirement` or `{url,version}`. Stored names always refer to Queria, independently of connection registry settings. Project files cannot supply tokens or request options. Published manifest dependencies use a separate format.
 

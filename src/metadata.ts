@@ -32,7 +32,7 @@ export function metadataCache({ parallel = true } = {}) {
   return (store: MetadataStore): MetadataStore => {
     if (!store.id) return store;
     const prefix = store.id + "\n";
-    const avro = /^catalog\/[a-f0-9-]+\/.+\.avro$/i;
+    const avro = /^catalog\/(?:shared\/)?[a-f0-9-]+\/.+\.avro$/i;
     // Icebird asks for size before reading the entire manifest list. Keep
     // that exact buffer for the matching range even if the shared cache evicts it.
     const pending = new Map<string, ArrayBuffer>();

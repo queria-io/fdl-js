@@ -1,10 +1,9 @@
 import { icebergDataSource, restCatalogConnect, restCatalogLoadTable } from "icebird";
 import { executeSql, extractTables, parseSql } from "squirreling";
 
-import { catalogAt } from "../../../src/catalog.js";
+import { openCatalog } from "../../../src/resolver.js";
 import { precisionPlan, withoutZone } from "../../../src/precision.js";
-import { COMMIT, datasetRoot, FdlError, type RequestOptions } from "../../../src/repo.js";
-import { transport } from "../../../src/transport.js";
+import { FdlError, type RequestOptions } from "../../../src/repo.js";
 
 type Endpoint = RequestOptions & { url: string };
 type Catalog = Awaited<ReturnType<typeof restCatalogConnect>>;
@@ -38,19 +37,12 @@ export async function queryCatalogs({ catalogs, resolvers, query, signal }: Opti
   const connections = new Map<string | Catalog | Endpoint, ReturnType<typeof open>>();
   async function open(entry: string | Catalog | Endpoint) {
     if (typeof entry !== "string" && !("type" in entry)) {
-      const url = datasetRoot(entry.url).slice(0, -1);
-      const split = url.lastIndexOf("/rest/");
-      if (split < 0 || !COMMIT.test(url.slice(split + 6)))
-        throw new FdlError("Expected a pinned /rest/<commit> URL");
-      const send = entry.fetch ?? globalThis.fetch;
-      const io = transport(url.slice(0, split + 1), {
-        token: entry.token,
-        fetch: (path, init) => send(path, { ...init, signal }),
-      });
-      const load = await catalogAt(url, io, signal);
+      const catalog = await openCatalog(entry.url, { ...entry, signal });
       return {
-        load: (namespace: string[], table: string) => load([...namespace, table].join("."), signal),
-        resolver: { reader: io.reader },
+        async load(namespace: string[], table: string) {
+          const resolver = catalog.session(signal);
+          return { metadata: await resolver.load([...namespace, table].join(".")), resolver };
+        },
       };
     }
     const ctx =
@@ -63,9 +55,11 @@ export async function queryCatalogs({ catalogs, resolvers, query, signal }: Opti
     const catalog = { ...ctx, requestInit: { ...ctx.requestInit, signal: combined } };
     return {
       async load(namespace: string[], table: string) {
-        return (await restCatalogLoadTable(catalog, { namespace, table })).metadata;
+        return {
+          metadata: (await restCatalogLoadTable(catalog, { namespace, table })).metadata,
+          resolver: undefined,
+        };
       },
-      resolver: undefined,
     };
   }
   const inputs = await Promise.all(
@@ -75,10 +69,9 @@ export async function queryCatalogs({ catalogs, resolvers, query, signal }: Opti
       connections.set(entry, pending);
       const connection = await pending;
       signal?.throwIfAborted();
-      const metadata = await connection.load(namespace, table);
+      const { metadata, resolver: fallback } = await connection.load(namespace, table);
       signal?.throwIfAborted();
-      const resolver =
-        resolvers && Object.hasOwn(resolvers, alias) ? resolvers[alias] : connection.resolver;
+      const resolver = resolvers && Object.hasOwn(resolvers, alias) ? resolvers[alias] : fallback;
       return { ref, metadata, resolver };
     }),
   );

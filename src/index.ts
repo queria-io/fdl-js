@@ -3,6 +3,7 @@ export {
   versions,
   type Release,
   type RequestOptions,
+  type RegistryOptions,
   type ResolveOptions,
   type Fetch,
   type Dataset,

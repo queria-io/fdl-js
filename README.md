@@ -4,6 +4,10 @@
 
 Run read-only SQL on versioned [FDL](https://github.com/queria-io/fdl) datasets from Node.js, browsers or Cloudflare Workers. Icebird reads Iceberg tables and Squirreling runs SQL in JavaScript. No database server or DuckDB-Wasm is required.
 
+## Open packages by name (development build)
+
+The development build accepts `await connect("queria/calendar@1.2.1")` and `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })`. Package names go to Queria by default. For private hosts, pass `{ registry: "https://example.org/packages/" }` as the second argument. Direct URLs always use their own host. The examples below use published 0.37.1 with URLs.
+
 ## Count rows in a public dataset
 
 In a Node.js project, install the SDK version used in this guide.

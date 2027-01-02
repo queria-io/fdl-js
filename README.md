@@ -6,7 +6,7 @@ Run read-only SQL on versioned [FDL](https://github.com/queria-io/fdl) datasets 
 
 ## Package format for this branch
 
-Use published packages with a root `id` and `name`, and release numbers in `resources[].name` only. See [the CLI format](https://github.com/queria-io/fdl/pull/273). The public URL examples for 0.37.1 below require that older SDK until the host has migrated.
+A single [release history](https://github.com/queria-io/fdl/pull/273) can contain both formats. The SDK reads each release number from `fdl:version` when present and from `name` otherwise. After 2.0.0 appears, `version: "^1"` still selects the highest active 1.x release. Missing, withdrawn or expired pins fail without switching versions.
 
 `resolve()` reads the release list. `connect()` also downloads and verifies the pinned description before opening a catalog. A package of files or dependencies alone has no REST requirement. For an example without any network requests, run `pnpm test:v2` with the [bundled packages](test/v2/README.md).
 
@@ -19,6 +19,8 @@ The development build accepts `await connect("queria/calendar@1.2.1")` and `awai
 ## Open project dependencies (development build)
 
 Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": { "url": "https://data.queria.io/datasets/queria/calendar/", "version": "^1.2.1" }` under `dependencies` and its matching lock.
+
+Existing format 1 locks work without rewriting. The SDK checks the saved manifest path and any catalog URL against the pinned release.
 
 ```js
 import { connect } from "@queria-io/fdl";
@@ -36,7 +38,7 @@ Declare data and vocabulary packages in the same `dependencies` map. Use `connec
 
 Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections.
 
-Import only trusted projects. These inputs open public HTTP(S) datasets. Use `{url, version}` in every declaration and in each lock entry’s `requested` field. A registry override cannot redirect these URLs. Use package names only in direct calls or with `fdl install`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+Import only trusted projects. These inputs open public HTTP(S) datasets. Use `{url, version}` in every declaration and in each format 2 lock entry’s `requested` field. A registry override cannot redirect these URLs. Use package names only in direct calls or with `fdl install`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 
 ## Count rows in a public dataset
 
@@ -81,7 +83,7 @@ const result = await db.query('SELECT COUNT(*) AS n FROM "main.mart_lg_code"');
 console.log(await result.toArray());
 ```
 
-- `resolve` returns metadata including the commit, version and catalog URL. For a listed release it reads only `datapackage.json`. It does not probe the catalog.
+- `resolve` returns metadata including the commit, version and catalog URL. It reads `datapackage.json` and, for a legacy-only index without `id`, verifies the selected manifest to obtain the ID. It does not probe the catalog.
 - `version` accepts a release number, UUIDv7 commit or range. The highest available match wins. Ranges support `*`, `^`, `~`, `=` and comparisons separated by commas or spaces. An explicitly selected expired release throws `ExpiredError`. A commit must appear in the release list.
 - `versions` lists releases in catalog order, including unavailable ones. `connectCatalog` opens a trusted URL ending in `/rest/<commit>` directly, bypassing release status and package hash checks.
 

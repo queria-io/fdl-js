@@ -52,7 +52,7 @@ it("pins the catalog with one request and fetches the description only on demand
 });
 
 it("resolves exact versions, caret ranges, numeric ordering and published IDs", async () => {
-  serve({ ...list, resources: [release("2.10.0", 0), ...list.resources] });
+  serve({ ...list, resources: [...list.resources, release("2.10.0", 0)] });
   for (const [version, expected] of [
     ["latest", "2.10.0"],
     ["^1", "1.0.0"],
@@ -177,7 +177,10 @@ it("does not retry an unauthorized, withdrawn or expired description at an alter
 it("lists releases in catalog order with status and a single authenticated request", async () => {
   const fetch = serve({
     ...list,
-    resources: [last, { ...list.resources[0], "fdl:expired": expired }],
+    resources: [
+      { ...last, "fdl:version": last.name },
+      { ...list.resources[0], "fdl:version": "1.0.0", "fdl:expired": expired },
+    ],
   });
   expect(await versions(root, { token: "test" })).toMatchObject([
     {

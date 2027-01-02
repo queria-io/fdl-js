@@ -37,7 +37,13 @@ export function isProject(input: object): input is ProjectInput {
 }
 
 type Source = { url: string; version: string };
-export type ProjectPin = { id: string; commit: string; hash: string; version: string };
+export type ProjectPin = {
+  manifestUrl?: string;
+  id: string;
+  commit: string;
+  hash: string;
+  version: string;
+};
 type ProjectSources = { sources: Record<string, Source>; pins: Map<string, ProjectPin> };
 
 // Stored dependencies must round-trip through the CLI. Direct resolve() calls
@@ -74,24 +80,28 @@ function declaration(value: unknown): Source {
 
 export function projectSources(input: ProjectInput): ProjectSources {
   const { package: pkg, lock, only } = input;
+  const legacy = lock?.lockfileVersion === 1;
   if (
     isRecord(pkg) &&
-    ("fdl:dependencies" in pkg || "fdl:definitions" in pkg || "definitions" in pkg)
+    (("fdl:dependencies" in pkg && (!legacy || "dependencies" in pkg)) ||
+      "fdl:definitions" in pkg ||
+      "definitions" in pkg)
   )
     throw new FdlError("Move all declarations to dependencies and regenerate the lockfile");
-  const deps = pkg?.dependencies;
+  const deps =
+    legacy && pkg && "fdl:dependencies" in pkg ? pkg["fdl:dependencies"] : pkg?.dependencies;
   const entries = lock?.dependencies;
   if (
     Object.keys(input).some((key) => key !== "package" && key !== "lock" && key !== "only") ||
     ("package" in input && !isRecord(deps)) ||
     ("lock" in input &&
-      (lock?.lockfileVersion !== 2 ||
+      ((!legacy && lock?.lockfileVersion !== 2) ||
         !isRecord(entries) ||
-        Object.keys(lock).some(
+        Object.keys(lock ?? {}).some(
           (key) => !["$schema", "lockfileVersion", "dependencies"].includes(key),
         )))
   )
-    throw new FdlError("Expected a source package or a version 2 lockfile");
+    throw new FdlError("Expected a source package or a version 1 or 2 lockfile");
   const sources: Record<string, Source> = Object.create(null);
   const pins = new Map<string, ProjectPin>();
   const declarations = isRecord(deps) ? deps : undefined;
@@ -106,11 +116,26 @@ export function projectSources(input: ProjectInput): ProjectSources {
       continue;
     }
     if (!isRecord(value)) throw new FdlError("Invalid lock entry: " + name);
-    const { id, commit, hash, url, version, requested } = value;
+    const { id, commit, hash, url, version } = value;
+    let requested = value.requested;
+    let manifestUrl: string | undefined;
+    if (legacy) {
+      const { path, catalog } = value;
+      if (
+        typeof url !== "string" ||
+        typeof commit !== "string" ||
+        typeof requested !== "string" ||
+        (path !== "commits/" + commit + ".json" && path !== "datapackage-" + commit + ".json") ||
+        ("catalog" in value && catalog !== datasetRoot(url) + "rest/" + commit)
+      )
+        throw new FdlError("Invalid legacy lock entry: " + name);
+      manifestUrl = datasetRoot(url) + path;
+      requested = { url, version: requested };
+    }
     const source = declaration(requested);
     const v = typeof version === "string" && numbers(version);
     if (
-      Object.keys(value).length !== 6 ||
+      Object.keys(value).length !== (legacy ? ("catalog" in value ? 8 : 7) : 6) ||
       typeof id !== "string" ||
       !UUID.test(id) ||
       typeof hash !== "string" ||
@@ -136,7 +161,7 @@ export function projectSources(input: ProjectInput): ProjectSources {
         throw new FdlError("Package and lock mismatch: " + name);
     }
     sources[name] = { url, version };
-    pins.set(name, { id, commit, hash, version });
+    pins.set(name, { id, commit, hash, version, manifestUrl });
   }
   checkReleases(pins.values());
   if (only !== undefined) {
@@ -155,6 +180,7 @@ export function projectSources(input: ProjectInput): ProjectSources {
 
 export function verifyPin(dataset: Dataset, pin: ProjectPin) {
   if (
+    (pin.manifestUrl !== undefined && dataset.manifestUrl !== pin.manifestUrl) ||
     dataset.version !== pin.version ||
     dataset.commit !== pin.commit ||
     dataset.hash !== pin.hash ||

@@ -6,7 +6,7 @@ FDL JS は、[FDL](https://github.com/queria-io/fdl) でバージョンを管理
 
 ## このブランチが読む公開形式
 
-[対応する CLI](https://github.com/queria-io/fdl/pull/273) の公開一覧にはルートに `id` と `name` があり、版番号は `resources[].name` にだけ入ります。以下の 0.37.1 用の公開 URL の例は、配信元の移行までは指定の旧 SDK で実行してください。
+同じ URL の[公開履歴](https://github.com/queria-io/fdl/pull/273)に新旧の版が混在していても接続できます。各行に `fdl:version` があればその値を、なければ `name` を版番号として読みます。たとえば 2.0.0 の追加後も `version: "^1"` は有効な 1 系の最新版を選びます。固定版が一覧から消えた場合や、取下げ・失効した場合はエラーになります。
 
 `resolve()` は公開一覧を読みます。`connect()` は固定した目録を取得して検証し、表があるときに限ってカタログに接続します。ファイルや依存先だけのパッケージに REST は不要です。[同梱のパッケージ](test/v2/README.md) では `pnpm test:v2` で配信元への通信なしに試せます。
 
@@ -19,6 +19,8 @@ FDL JS は、[FDL](https://github.com/queria-io/fdl) でバージョンを管理
 ## プロジェクトの依存関係を開く（開発版）
 
 ソースの `datapackage.json` と `lockfileVersion: 2` の `fdl-lock.json` を読み込めます。例では `dependencies` に `"dates": { "url": "https://data.queria.io/datasets/queria/calendar/", "version": "^1.2.1" }` を宣言し、対応するロックを用意します。
+
+形式 1 の既存ロックも書き換えずに使えます。保存された目録パスと、指定があればカタログ URL も固定版と照合します。
 
 ```js
 import { connect } from "@queria-io/fdl";
@@ -36,7 +38,7 @@ console.log(await result.toArray());
 
 保存する依存条件は `1.2.3`（完全一致）、`^1.2.3`、`~1.2.3`、`*`、または `>=1.0.0, <2.0.0` のようなカンマ区切りの比較式です。各バージョンは先頭ゼロのない3つの非負の安全整数で構成します。プレリリースとビルド情報は使えません。`latest` や `^1` は直接接続時だけ使えます。
 
-信頼するプロジェクトだけを読み込んでください。この方法は公開 HTTP(S) の依存先に接続します。すべての宣言とロックの `requested` に `{url, version}` を使います。接続時にレジストリを指定しても保存した URL は変わりません。短縮名は直接接続時と `fdl install` で使えます。配信元の URL を含む JSON 全体をブラウザに配布できるか確認してください。
+信頼するプロジェクトだけを読み込んでください。この方法は公開 HTTP(S) の依存先に接続します。すべての宣言と形式 2 のロックの `requested` に `{url, version}` を使います。接続時にレジストリを指定しても保存した URL は変わりません。短縮名は直接接続時と `fdl install` で使えます。配信元の URL を含む JSON 全体をブラウザに配布できるか確認してください。
 
 ## 公開データの行数を数える
 
@@ -81,7 +83,7 @@ const result = await db.query('SELECT COUNT(*) AS n FROM "main.mart_lg_code"');
 console.log(await result.toArray());
 ```
 
-- `resolve` はコミット ID、バージョン、カタログ URL などを返します。公開一覧にあるバージョンでは `datapackage.json` だけを読みます。カタログへの接続確認は行いません。
+- `resolve` はコミット ID、バージョン、カタログ URL などを返します。通常は `datapackage.json` だけを読みます。旧版だけの一覧で `id` がない場合は対象の目録も検証し、ID を取得します。カタログへの接続確認は行いません。
 - `version` にはバージョン番号、UUIDv7 のコミット ID、または範囲を指定します。範囲は `*`、`^`、`~`、`=`、カンマや空白でつないだ比較に対応し、利用できる最大のバージョンを選びます。失効版を明示すると `ExpiredError` が発生します。一覧にあるコミットだけを指定できます。
 - `versions` は利用できないバージョンも含めて公開一覧の順に返します。`connectCatalog` は、信頼できる `/rest/<commit>` で終わる URL に直接接続します。公開状態と目録のハッシュの確認は省きます。
 

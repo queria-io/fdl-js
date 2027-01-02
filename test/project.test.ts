@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { connect, FdlError } from "../src/index.js";
@@ -218,3 +219,84 @@ it("checks conflicting pins across mirrors before applying only", async () => {
   }
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "keeps a v1 lock through a host migration (early path %s)",
+  async (early) => {
+    const path = early ? "commits/" + history.commit + ".json" : list.resources[0].path;
+    const manifest = JSON.parse(data(list.resources[0].path).toString());
+    if (early) {
+      manifest["fdl:id"] = manifest.id;
+      delete manifest.id;
+      manifest.$schema = "https://fdl.queria.io/profiles/2/datapackage.json";
+    }
+    const bytes = Buffer.from(JSON.stringify(manifest));
+    const hash = "sha256:" + createHash("sha256").update(bytes).digest("hex");
+    const old = { ...list.resources[0], path, hash, "fdl:version": history.version };
+    const pinned = {
+      ...history,
+      path,
+      hash,
+      requested: "*",
+      catalog: url + "rest/" + history.commit,
+    };
+    const input = {
+      package: { "fdl:dependencies": { demo: { url, version: "*" } } },
+      lock: { lockfileVersion: 1, dependencies: { demo: pinned } },
+    };
+    const original = JSON.stringify(input);
+    for (const count of [1, 2, 3]) {
+      const fetch = serve({
+        "datapackage.json": Buffer.from(
+          JSON.stringify({
+            ...list,
+            id: count === 1 ? undefined : list.id,
+            resources: [old, ...list.resources.slice(1, count)],
+          }),
+        ),
+        [path]: bytes,
+      });
+      const db = await connect(input);
+      expect(db.datasets.demo).toMatchObject({
+        id: list.id,
+        version: history.version,
+        commit: history.commit,
+        manifestUrl: url + path,
+        hash,
+      });
+      expect(fetch.mock.calls.filter(([u]) => u === url + path)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(original);
+    }
+    const index = (item: unknown) =>
+      Buffer.from(
+        JSON.stringify({
+          ...list,
+          resources: [...(item ? [item] : []), ...list.resources.slice(1)],
+        }),
+      );
+    for (const row of [
+      null,
+      { ...old, "fdl:withdrawn": "removed" },
+      { ...old, "fdl:expired": "2027-01-02T00:00:00Z" },
+      { ...old, hash: current.hash },
+      { ...old, path: early ? list.resources[0].path : "commits/" + history.commit + ".json" },
+    ]) {
+      const fetch = serve({ "datapackage.json": index(row) });
+      await expect(connect(input)).rejects.toThrow(FdlError);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+    for (const patch of [
+      { path: "../other" },
+      { catalog: url + "rest/other" },
+      { id: history.commit },
+      { commit: current.commit },
+      { version: "1.0.1" },
+    ]) {
+      const fetch = serve({ "datapackage.json": index(old) });
+      await expect(
+        connect({ lock: { lockfileVersion: 1, dependencies: { demo: { ...pinned, ...patch } } } }),
+      ).rejects.toThrow(FdlError);
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(1);
+    }
+  },
+);

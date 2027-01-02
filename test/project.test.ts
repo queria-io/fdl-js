@@ -300,3 +300,33 @@ it.each([true, false])(
     }
   },
 );
+
+it("matches a normalized format 1 URL without rewriting the declaration or pin", async () => {
+  const fetch = serve();
+  const demo = { ...history, requested: "*", path: list.resources[0].path };
+  const input = {
+    package: { "fdl:dependencies": { demo: { url: url.slice(0, -1), version: "*" } } },
+    lock: { lockfileVersion: 1, dependencies: { demo } },
+  };
+  const before = JSON.stringify(input);
+  expect((await connect(input)).datasets.demo.commit).toBe(history.commit);
+  expect(JSON.stringify(input)).toBe(before);
+  fetch.mockClear();
+  for (const other of [url + "different/", "https://other.example.org/lake/", url + "../lake/"]) {
+    input.package["fdl:dependencies"].demo.url = other;
+    await expect(connect(input)).rejects.toThrow(FdlError);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("requires the original URL spelling in a format 2 request", async () => {
+  const fetch = serve();
+  const demo = { ...history.requested, url: url.slice(0, -1) };
+  await expect(
+    connect({
+      package: { dependencies: { demo } },
+      lock: { lockfileVersion: 2, dependencies: { demo: history } },
+    }),
+  ).rejects.toThrow(/mismatch/);
+  expect(fetch).not.toHaveBeenCalled();
+});

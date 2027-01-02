@@ -155,7 +155,9 @@ export function projectSources(input: ProjectInput): ProjectSources {
         !isRecord(declared) ||
         Object.keys(declared).length !== 2 ||
         !isRecord(requested) ||
-        requested.url !== declared.url ||
+        // Format 1 preserved only the normalized root. Format 2 also records the original URL.
+        typeof declared.url !== "string" ||
+        (legacy ? source.url !== datasetRoot(declared.url) : requested.url !== declared.url) ||
         requested.version !== declared.version
       )
         throw new FdlError("Package and lock mismatch: " + name);

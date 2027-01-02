@@ -35,7 +35,7 @@ Source `dependencies` maps aliases to `{url, version}`. Format 2 lock entries st
 
 `connect({ lock })` opens the `dependencies` of a version 2 lockfile. Each entry has six fields: `requested`, `url`, `id`, `version`, `commit`, and `hash`. With `connect({ package: pkg, lock })` the SDK also compares aliases and declarations. It validates declarations, URLs and version constraints before network access. It checks the pinned release status, commit, hash and ID and verifies the description bytes before opening each catalog.
 
-Format 1 locks store a requirement string in `requested` and can accompany source `fdl:dependencies`. Preserve the input and check the pinned ID, version, commit, hash and manifest path. If present, `catalog` must match the pinned REST URL. Stop on missing, withdrawn, expired or mismatched pins.
+Format 1 locks store a requirement string in `requested` and can accompany source `fdl:dependencies`. Preserve the input and check the pinned ID, version, commit, hash and manifest path. If present, `catalog` must match the pinned REST URL. Stop on missing, withdrawn, expired or mismatched pins. Format 1 stores only the normalized URL, so compare dataset roots even when the declaration omits the trailing slash. Format 2 preserves the original URL and requires an exact match.
 
 Declare vocabulary packages like any other dependency. Reject other retired dependency or definition sections in project files before network access. Published commits use an array of named pins in `dependencies`.
 

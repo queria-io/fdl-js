@@ -29,7 +29,7 @@ An explicit URL wins over registry settings. For names, choose the source regist
 
 Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections. Apply the same rules to declarations and lockfile requested values. Comparisons allow `=`, `>`, `>=`, `<` and `<=`. Keep [release candidates and expected matches](../test/dependency-versions.json) identical to the CLI fixture.
 
-Source `dependencies` maps aliases to `owner/name@requirement` or `{url,version}`. Stored names always refer to Queria, independently of connection registry settings. Project files cannot supply tokens or request options. Published manifest dependencies use a separate format.
+Source `dependencies` maps aliases to `{url, version}`. Lock entries store the same object in `requested`. Reject stored shorthand names before any request, even for unselected aliases. Registry settings apply only when resolving a name supplied directly by the caller. Project files cannot supply tokens or request options. Published manifest dependencies use a separate format.
 
 `connect({ lock })` opens the `dependencies` of a version 2 lockfile. Each entry has six fields: `requested`, `url`, `id`, `version`, `commit`, and `hash`. With `connect({ package: pkg, lock })` the SDK also compares aliases and declarations. It validates declarations, URLs and version constraints before network access. It checks the pinned release status, commit, hash and ID and verifies the description bytes before opening each catalog.
 

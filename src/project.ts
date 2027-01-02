@@ -7,7 +7,6 @@ import {
   isRecord,
   matches,
   numbers,
-  packageRoot,
   type Dataset,
 } from "./repo.js";
 
@@ -59,10 +58,6 @@ function requirement(version: string): string {
 }
 
 function declaration(value: unknown): Source {
-  if (typeof value === "string" && !value.includes("://")) {
-    const { root, version } = packageRoot(value);
-    if (version && !COMMIT.test(version)) return { url: root, version: requirement(version) };
-  }
   if (
     isRecord(value) &&
     typeof value.url === "string" &&
@@ -71,7 +66,9 @@ function declaration(value: unknown): Source {
   ) {
     return { url: datasetRoot(value.url), version: requirement(value.version) };
   }
-  throw new FdlError("Invalid dependency declaration");
+  throw new FdlError(
+    "Invalid dependency declaration: use {url, version} or regenerate with fdl add",
+  );
 }
 
 export function projectSources(input: ProjectInput): ProjectSources {
@@ -129,13 +126,11 @@ export function projectSources(input: ProjectInput): ProjectSources {
     if (declarations) {
       const declared = Object.hasOwn(declarations, name) ? declarations[name] : undefined;
       if (
-        typeof requested === "string"
-          ? requested !== declared
-          : !isRecord(declared) ||
-            Object.keys(declared).length !== 2 ||
-            !isRecord(requested) ||
-            requested.url !== declared.url ||
-            requested.version !== declared.version
+        !isRecord(declared) ||
+        Object.keys(declared).length !== 2 ||
+        !isRecord(requested) ||
+        requested.url !== declared.url ||
+        requested.version !== declared.version
       )
         throw new FdlError("Package and lock mismatch: " + name);
     }

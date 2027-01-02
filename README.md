@@ -16,7 +16,7 @@ The development build accepts `await connect("queria/calendar@1.2.1")` and `awai
 
 ## Open project dependencies (development build)
 
-Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": "queria/calendar@^1.2.1"` under `dependencies` and its matching lock.
+Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": { "url": "https://data.queria.io/datasets/queria/calendar/", "version": "^1.2.1" }` under `dependencies` and its matching lock.
 
 ```js
 import { connect } from "@queria-io/fdl";
@@ -34,7 +34,7 @@ Declare data and vocabulary packages in the same `dependencies` map. Use `connec
 
 Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections.
 
-Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1.0.0" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+Import only trusted projects. These inputs open public HTTP(S) datasets. Use `{url, version}` in every declaration and in each lock entry’s `requested` field. A registry override cannot redirect these URLs. Use package names only in direct calls or with `fdl add`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 
 ## Count rows in a public dataset
 

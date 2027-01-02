@@ -55,20 +55,53 @@ it.each([{ package: pkg }, { lock }, { package: pkg, lock }])(
   },
 );
 
-it("pins a name even when a newer release meets the same condition", async () => {
-  const fetch = serve();
-  const requested = "demo/lake@*";
-  const root = "https://data.queria.io/datasets/demo/lake/";
-  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
-    expect(path.startsWith(root)).toBe(true);
-    return fetch(url + path.slice(root.length), init);
-  });
+it("pins a URL even when a newer release meets the same condition", async () => {
+  serve();
+  const requested = { url, version: "*" };
   const pkg = { dependencies: { demo: requested } };
-  const lock = { lockfileVersion: 2, dependencies: { demo: { ...history, url: root, requested } } };
+  const lock = { lockfileVersion: 2, dependencies: { demo: { ...history, requested } } };
   expect(
     (await connect({ package: pkg }, { registry: "https://other.invalid/" })).datasets.demo.version,
   ).toBe("2.0.1");
   expect((await connect({ package: pkg, lock })).datasets.demo.version).toBe("1.0.0");
+});
+
+it("rejects stored names in every source and lock before contacting any registry", async () => {
+  const fetch = serve();
+  const requested = "demo/lake@*";
+  const packageDoc = { dependencies: { current: current.requested, demo: requested } };
+  const demo = { ...history, url: "https://data.queria.io/datasets/demo/lake/", requested };
+  const lockDoc = { lockfileVersion: 2, dependencies: { current, demo } };
+  for (const input of [
+    { package: packageDoc },
+    { lock: lockDoc },
+    { package: packageDoc, lock: lockDoc },
+  ]) {
+    await expect(connect(input, { registry: "https://private.invalid/" })).rejects.toThrow(
+      /dependency declaration/,
+    );
+    await expect(connect({ ...input, only: ["current"] })).rejects.toThrow(
+      /dependency declaration/,
+    );
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("rejects an upstream reassigning a locked version without fetching its new manifest", async () => {
+  const row = list.resources[0];
+  const one = { lockfileVersion: 2, dependencies: { history } };
+  for (const patch of [
+    { "fdl:commit": current.commit, path: list.resources[2].path },
+    { hash: current.hash },
+  ]) {
+    const fetch = serve({
+      "datapackage.json": Buffer.from(
+        JSON.stringify({ ...list, resources: [{ ...row, ...patch }] }),
+      ),
+    });
+    await expect(connect({ lock: one })).rejects.toThrow(/pin mismatch/);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([url + "datapackage.json"]);
+  }
 });
 
 it("requires an ID in the index even when the description has one", async () => {

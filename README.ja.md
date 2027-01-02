@@ -120,7 +120,7 @@ const pkg = await resolve("https://example.org/analysis/", { version: "1.0.0" })
 const yaml = await pkg.resource("population").text();
 ```
 
-公開目録の論理名を指定します。モデルと固定した依存先だけのパッケージでも、カタログに接続せずにモデルを読めます。読み取るたびにファイル全体を取得し、サイズと SHA-256 を検証します。ハッシュ計算には Web Crypto が必要です。バイナリは `bytes()`、UTF-8 は `text()`、JSON は `json()` を使います。いずれも `{ signal }` を渡して中断できます。SQL の生成に使う場合はモデルの内容も検証してください。
+公開目録の論理名か、Iceberg 表 `fdl.resources` の `name` 列の値を指定します。例えば、`await pkg.resource("originals/report.pdf").bytes()` で PDF を取得できます。SDK は目録を先に調べ、一覧表を使う場合は同じコミットの削除されていない行から名前が完全に一致するものを探します。モデルと固定した依存先だけのパッケージでも、カタログに接続せずにモデルを読めます。読み取るたびにファイル全体を取得し、サイズと SHA-256 を検証します。ハッシュ計算には Web Crypto が必要です。バイナリは `bytes()`、UTF-8 は `text()`、JSON は `json()` を使います。いずれも `{ signal }` を渡して中断できます。SQL の生成に使う場合はモデルの内容も検証してください。
 
 ### 公開者が指定した依存先を使う
 

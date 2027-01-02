@@ -25,7 +25,7 @@ An explicit URL wins over registry settings. For names, choose the source regist
 
 ## Named files
 
-`resource(name)` resolves a single file lazily within the pinned manifest. Read only `assets/<sha256>` under the same package root, using its request settings. Reject tables, ambiguous names, invalid paths and incomplete responses. Verify size and digest before decoding. Cache the manifest only. Applications choose how to interpret the file and which dependencies to open.
+`resource(name)` resolves a single file lazily within the pinned manifest. Read only `assets/<sha256>` under the same package root, using its request settings. Reject tables, ambiguous names, invalid paths and incomplete responses. Verify size and digest before decoding. A direct entry takes precedence. On a miss, if the manifest declares the Iceberg table `fdl.resources`, use the same pinned catalog as SQL. Push the exact name as a literal into the Icebird scan and check up to two matching live rows for ambiguity. The index supplies `path`, `bytes` and `hash`. Its integrity depends on the catalog and data host, while a direct entry is covered by the manifest digest. Reuse catalog metadata and bounded ranges. Download and verify the target on every read. Applications choose how to interpret the file and which dependencies to open.
 
 ## Project inputs
 

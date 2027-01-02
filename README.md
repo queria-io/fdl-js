@@ -120,7 +120,7 @@ const pkg = await resolve("https://example.org/analysis/", { version: "1.0.0" })
 const yaml = await pkg.resource("population").text();
 ```
 
-Use the logical name from the published manifest. A package can contain just a model and pinned dependencies. No catalog request is needed for the model. Each call downloads the entire file and verifies its length and SHA-256 using Web Crypto. Choose `bytes()` for binary files, `text()` for UTF-8, or `json()` for JSON. All three accept `{ signal }`. Validate the content before using it to generate SQL.
+Use the logical name from the published manifest or the `name` column of its `fdl.resources` Iceberg table. For example, `await pkg.resource("originals/report.pdf").bytes()` reads a PDF. The SDK checks the manifest first. For indexed files it looks up the exact name in the same commit and ignores deleted rows. A package can contain just a model and pinned dependencies. No catalog request is needed for the model. Each call downloads the entire file and verifies its length and SHA-256 using Web Crypto. Choose `bytes()` for binary files, `text()` for UTF-8, or `json()` for JSON. All three accept `{ signal }`. Validate the content before using it to generate SQL.
 
 ### Use a package's direct dependencies
 

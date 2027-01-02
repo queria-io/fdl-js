@@ -1,0 +1,18 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/catalog.json",
+  "profile": "data-package-catalog",
+  "id": "01a2d4bf-50e0-78e4-9de7-dc332768b3ff",
+  "name": "reports",
+  "resources": [
+    {
+      "name": "1.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2d4bf-5368-7587-895b-4502c6d1df3a.json",
+      "hash": "sha256:9d9f9568ef58eb0c5e3e348faeec639fbb967ce22062eafcc2958b82db97141f",
+      "fdl:commit": "01a2d4bf-5368-7587-895b-4502c6d1df3a",
+      "fdl:published": "2027-01-02T04:53:58Z"
+    }
+  ]
+}

@@ -1,3 +1,7 @@
+import { openCatalog } from "./resolver.js";
+import { lookupFile } from "./resource-index.js";
+import type { RangeOptions } from "./transport.js";
+
 /** A package or version could not be resolved. */
 export class FdlError extends Error {}
 
@@ -442,6 +446,12 @@ export async function resolve(
   ref: string,
   options: ResolveOptions = {},
 ): Promise<Dataset & { readonly catalogUrl: string }> {
+  return (await resolvePackage(ref, options)).dataset;
+}
+
+// Share one pinned reader between SQL and resource lookups without opening a
+// catalog for manifest-only reads or retaining a previous call's signal.
+export async function resolvePackage(ref: string, options: ResolveOptions & RangeOptions) {
   const { root, version: suffix } = packageRoot(ref, options.registry);
   if (suffix !== undefined && options.version !== undefined)
     throw new FdlError("choose either @version or the version option");
@@ -495,10 +505,31 @@ export async function resolve(
     return manifest;
   }
 
+  const endpoint = catalogUrl(root, commit);
+  const { coalesceRanges, prefetchMetadata } = options;
+  let reader: Awaited<ReturnType<typeof openCatalog>> | undefined;
+  async function catalog(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    return (reader ??= await openCatalog(endpoint, {
+      coalesceRanges,
+      prefetchMetadata,
+      token,
+      fetch: request,
+      signal,
+    }));
+  }
+
   function resource(name: string): FileResource {
     async function bytes({ signal }: Cancellation = {}) {
       const manifest = await description({ signal });
       const matches = manifest.resources.filter((item) => item.name === name);
+      if (
+        !matches.length &&
+        manifest.resources.some((r) => r.type === "table" && r.name === "fdl.resources")
+      ) {
+        const file = await lookupFile(catalog, name, signal);
+        if (file) matches.push(file);
+      }
       if (!matches.length) throw new FdlError(`unknown resource: ${name}`);
       if (matches.length !== 1) throw new FdlError(`ambiguous resource: ${name}`);
       const { type, path, hash, bytes: size } = matches[0]!;
@@ -529,15 +560,16 @@ export async function resolve(
     return { bytes, text, json: async (options) => JSON.parse(await text(options)) as unknown };
   }
 
-  return {
+  const dataset: Dataset & { readonly catalogUrl: string } = {
     id: id ?? (await description(options)).id,
     hash,
     manifestUrl: root + key,
     version: entry.name,
     commit,
-    catalogUrl: catalogUrl(root, commit),
+    catalogUrl: endpoint,
     resource,
     describe: async (opts) => structuredClone(await description(opts)),
     dependencies: async (opts) => dependencies(await description(opts)),
   };
+  return { dataset, catalog };
 }

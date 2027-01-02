@@ -63,7 +63,7 @@ export async function check() {
   await verify("original", original, "first");
   const latest = await connect(root, { fetch });
   await verify("latest", latest, "second");
-  await verify("explicit", await connect(root, { fetch, version: first["fdl:version"] }), "first");
+  await verify("explicit", await connect(root, { fetch, version: first.name }), "first");
   await verify("commit", await connect(root, { fetch, version: first["fdl:commit"] }), "first");
   const start = calls.length;
   await verify("direct", await connectCatalog(original.catalogUrl, { fetch }), "first");

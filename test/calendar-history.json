@@ -1,0 +1,77 @@
+{
+  "name": "calendar",
+  "profile": "data-package-catalog",
+  "resources": [
+    {
+      "name": "1.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "path": "commits/01a2afc1-ec06-7232-a8f4-ac2f1bec72b9.json",
+      "hash": "sha256:5753bc9a71b819d48a99dc428fd767343bae5d49b8331beb13cdd6fc2d5dca37",
+      "fdl:version": "1.0.0",
+      "fdl:commit": "01a2afc1-ec06-7232-a8f4-ac2f1bec72b9",
+      "fdl:catalog": "catalog/01a2afc1-ec06-7232-a8f4-ac2f1bec72b9/",
+      "fdl:published": "2026-12-26T00:31:23Z",
+      "created": "2026-12-26T00:30:51Z"
+    },
+    {
+      "name": "1.1.0",
+      "profile": "data-package",
+      "format": "json",
+      "path": "commits/01a2afde-4f8f-7188-bcb4-388bb4ec5218.json",
+      "hash": "sha256:1c04d424026dd0af1296ee8b9641e74253e7d3fd88f48db2bad56860a84bed6f",
+      "fdl:version": "1.1.0",
+      "fdl:commit": "01a2afde-4f8f-7188-bcb4-388bb4ec5218",
+      "fdl:catalog": "catalog/01a2afde-4f8f-7188-bcb4-388bb4ec5218/",
+      "fdl:published": "2026-12-26T01:02:33Z",
+      "created": "2026-12-26T01:01:51Z"
+    },
+    {
+      "name": "1.2.0",
+      "profile": "data-package",
+      "format": "json",
+      "path": "commits/01a2ba36-b927-71b5-84c3-bd2855f190f9.json",
+      "hash": "sha256:6e0022b58ffd1e9524e8ef4666846fb5f0d25fb4bcaea69635134bb1819a90fd",
+      "fdl:version": "1.2.0",
+      "fdl:commit": "01a2ba36-b927-71b5-84c3-bd2855f190f9",
+      "fdl:catalog": "catalog/01a2ba36-b927-71b5-84c3-bd2855f190f9/",
+      "fdl:published": "2026-12-28T01:15:09Z",
+      "created": "2026-12-28T01:14:38Z"
+    },
+    {
+      "name": "1.2.1",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2cb21-8af7-76f3-83db-90624b4c80ad.json",
+      "hash": "sha256:c40460e9b9e3573a26a5fc4314fc28e8f6cc8cc502119bfba221a48218499887",
+      "fdl:version": "1.2.1",
+      "fdl:commit": "01a2cb21-8af7-76f3-83db-90624b4c80ad",
+      "fdl:catalog": "catalog/01a2cb21-8af7-76f3-83db-90624b4c80ad/",
+      "fdl:published": "2026-12-31T08:05:19Z",
+      "created": "2026-12-31T08:05:02Z"
+    },
+    {
+      "name": "2.0.0",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2d40c-f8a2-7510-818a-0cf1833ac47d.json",
+      "hash": "sha256:432a6508bf7a0e91e6b8193ab9c0df4ee81178f95edc2cb844b3d6b713574248",
+      "fdl:commit": "01a2d40c-f8a2-7510-818a-0cf1833ac47d",
+      "fdl:published": "2027-01-02T01:39:09Z"
+    },
+    {
+      "name": "2.0.1",
+      "profile": "data-package",
+      "format": "json",
+      "mediatype": "application/json",
+      "path": "datapackage-01a2d40d-022e-7b40-9873-cdfcee66bf0c.json",
+      "hash": "sha256:494a14f154e1d84ba9c93b443bd0ed0bb8837890c8de119c07b51bffd92119a9",
+      "fdl:commit": "01a2d40d-022e-7b40-9873-cdfcee66bf0c",
+      "fdl:published": "2027-01-02T01:39:12Z"
+    }
+  ],
+  "$schema": "https://fdl.queria.io/schemas/v2/catalog.json",
+  "id": "01a2afc1-ca78-762b-bc7b-8c94ce12dc82"
+}

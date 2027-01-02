@@ -4,13 +4,23 @@
 
 Run read-only SQL on versioned [FDL](https://github.com/queria-io/fdl) datasets from Node.js, browsers or Cloudflare Workers. Icebird reads Iceberg tables and Squirreling runs SQL in JavaScript. No database server or DuckDB-Wasm is required.
 
+## Package format for this branch
+
+A single [release history](https://github.com/queria-io/fdl/pull/273) can contain both formats. The SDK reads each release number from `fdl:version` when present and from `name` otherwise. After 2.0.0 appears, `version: "^1"` still selects the highest active 1.x release. Missing, withdrawn or expired pins fail without switching versions.
+
+`resolve()` reads the release list. `connect()` also downloads and verifies the pinned description before opening a catalog. A package of files or dependencies alone has no REST requirement. For an example without any network requests, run `pnpm test:v2` with the [bundled packages](test/v2/README.md).
+
+For a package without tables, `resolve()` still returns a candidate `catalogUrl`. After reading its manifest, `connect()` omits this property on single connections and individual entries in `datasets`. Bearer tokens require HTTPS or local HTTP development on `localhost`, `127.0.0.1` or `[::1]`.
+
 ## Open packages by name (development build)
 
 The development build accepts `await connect("queria/calendar@1.2.1")` and `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })`. Package names go to Queria by default. For private hosts, pass `{ registry: "https://example.org/packages/" }` as the second argument. Direct URLs always use their own host. The examples below use published 0.37.1 with URLs.
 
 ## Open project dependencies (development build)
 
-Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": "queria/calendar@^1.2.1"` under `dependencies` and its matching lock.
+Import a source `datapackage.json` and an `fdl-lock.json` with `lockfileVersion: 2`. The example assumes `"dates": { "url": "https://data.queria.io/datasets/queria/calendar/", "version": "^1.2.1" }` under `dependencies` and its matching lock.
+
+Existing format 1 locks work without rewriting. The SDK checks the saved manifest path and any catalog URL against the pinned release.
 
 ```js
 import { connect } from "@queria-io/fdl";
@@ -28,7 +38,7 @@ Declare data and vocabulary packages in the same `dependencies` map. Use `connec
 
 Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections.
 
-Import only trusted projects. These inputs open public HTTP(S) datasets. Stored names refer to Queria. For other hosts use `{ "url": "https://example.org/data/", "version": "^1.0.0" }`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+Import only trusted projects. These inputs open public HTTP(S) datasets. Use `{url, version}` in every declaration and in each format 2 lock entry’s `requested` field. A registry override cannot redirect these URLs. Use package names only in direct calls or with `fdl install`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 
 ## Count rows in a public dataset
 
@@ -73,8 +83,8 @@ const result = await db.query('SELECT COUNT(*) AS n FROM "main.mart_lg_code"');
 console.log(await result.toArray());
 ```
 
-- `resolve` returns metadata including the commit, version and catalog URL. For a listed release it reads only `datapackage.json`. It does not probe the catalog.
-- `version` accepts a release number, UUIDv7 commit or range. The highest available match wins. Ranges support `*`, `^`, `~`, `=` and comparisons separated by commas or spaces. An explicitly selected expired or withdrawn release throws `ExpiredError`. An unlisted commit needs a readable description and has no release version or reference hash.
+- `resolve` returns metadata including the commit, version and catalog URL. It reads `datapackage.json` and, for a legacy-only index without `id`, verifies the selected manifest to obtain the ID. It does not probe the catalog.
+- `version` accepts a release number, UUIDv7 commit or range. The highest available match wins. Ranges support `*`, `^`, `~`, `=` and comparisons separated by commas or spaces. An explicitly selected expired release throws `ExpiredError`. A commit must appear in the release list.
 - `versions` lists releases in catalog order, including unavailable ones. `connectCatalog` opens a trusted URL ending in `/rest/<commit>` directly, bypassing release status and package hash checks.
 
 ## Join two datasets
@@ -116,9 +126,7 @@ Use the logical name from the published manifest. A package can contain just a m
 
 On a resolved dataset, `describe()` reads the pinned package description and `dependencies()` lists direct pins by local name. Both reuse successful reads. For listed releases the SDK verifies the description's SHA-256 against the trusted release entry using Web Crypto. This check covers only the fetched description. It does not verify Parquet files or recursively fetch dependencies.
 
-For a trusted parent, a source entry may contain `from` (the resolved parent or a single-package connection) and `dependency` (its local name) in place of `url`. Only selected HTTP(S) pins are opened. The upstream release must match the recorded commit, version, declared hash and dataset ID when available. Local file pins cannot be opened. Parent credentials are never inherited. When passing a token or custom fetch for a dependency, set `trustedRoot` to the exact expected dataset root.
-
-Some older releases, including the example above for `lg_code` 1.2.0, serve SQL data but lack the `datapackage-<commit>.json` path expected by SDK 0.37.1. If the description returns 404, specify each dataset URL explicitly as in the join above.
+For a trusted parent, a source entry may contain `from` (the resolved parent or a single-package connection) and `dependency` (its local name) in place of `url`. Only selected HTTP(S) pins are opened. The upstream release must match the recorded commit, version, declared hash and dataset ID. Local file pins cannot be opened. Parent credentials are never inherited. When passing a token or custom fetch for a dependency, set `trustedRoot` to the exact expected dataset root.
 
 ## Choose a result format
 

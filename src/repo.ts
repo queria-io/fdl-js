@@ -1,7 +1,7 @@
 /** A package or version could not be resolved. */
 export class FdlError extends Error {}
 
-/** The version's data expired or was withdrawn. */
+/** The version's data expired. */
 export class ExpiredError extends FdlError {}
 
 export type Resource = {
@@ -20,7 +20,7 @@ export type FileResource = {
 
 export type Manifest = {
   $schema: string;
-  id?: string;
+  id: string;
   name: string;
   "fdl:commit": string;
   created: string;
@@ -56,7 +56,6 @@ export type Release = {
   readonly commit: string;
   readonly published?: string;
   readonly expired: boolean;
-  readonly withdrawn: boolean;
   readonly hash?: string;
   readonly manifestUrl: string;
 };
@@ -74,15 +73,13 @@ export type Dependency = {
 };
 
 export type Dataset = {
-  /** Undefined for unpublished commits. */
-  readonly version: string | undefined;
+  readonly version: string;
   readonly commit: string;
-  readonly id?: string;
+  readonly id: string;
   readonly manifestUrl: string;
-  /** Published SHA-256, absent for an unlisted commit. */
-  readonly hash?: string;
-  /** Derived Iceberg REST endpoint. No connectivity probe is made. */
-  readonly catalogUrl: string;
+  readonly hash: string;
+  /** resolve() returns a candidate. connect() omits it for packages without tables. */
+  readonly catalogUrl?: string;
   /** Open a file by logical name. No request is made until the first read. */
   resource(name: string): FileResource;
   /** Read the package description separately from table data. */
@@ -91,7 +88,15 @@ export type Dataset = {
   dependencies(options?: Cancellation): Promise<Readonly<Record<string, Dependency | undefined>>>;
 };
 
-export function datasetRoot(url: string): string {
+export function datasetRoot(url: string, token?: string): string {
+  // URL normalizes dot segments and backslashes. Reject these before parsing.
+  if (
+    !/^https?:\/\/[^/]+/i.test(url) ||
+    /^https?:\/\/[^/]*@/i.test(url) ||
+    /[\s\\]|%(?:2f|5c)/i.test(url) ||
+    /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(url)
+  )
+    throw new FdlError("invalid dataset URL");
   let root: URL;
   try {
     root = new URL(url);
@@ -100,12 +105,19 @@ export function datasetRoot(url: string): string {
   }
   if (
     !["https:", "http:"].includes(root.protocol) ||
+    root.port === "0" ||
     root.username ||
     root.password ||
     root.href.includes("?") ||
     root.href.includes("#")
   )
     throw new FdlError("expected an HTTP(S) dataset URL without credentials, query or fragment");
+  if (
+    token &&
+    root.protocol !== "https:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(root.hostname)
+  )
+    throw new FdlError("Bearer tokens require HTTPS or localhost");
   return root.href.endsWith("/") ? root.href : root.href + "/";
 }
 
@@ -125,13 +137,14 @@ export function authInit(token?: string, signal?: AbortSignal): RequestInit {
 }
 
 type Listed = {
-  path?: string;
+  legacy: boolean;
+  "fdl:withdrawn"?: string;
+  path: string;
   hash?: string;
   "fdl:published"?: string;
-  "fdl:version": string;
+  name: string;
   "fdl:commit": string;
   "fdl:expired"?: string;
-  "fdl:withdrawn"?: string;
 };
 
 export const COMMIT = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -187,13 +200,12 @@ function select(list: Listed[], revision: string): Listed {
   const wanted = matches(revision);
   const found = list
     .flatMap((v) => {
-      const parts = numbers(v["fdl:version"]);
+      const parts = numbers(v.name);
       return parts && wanted(parts) ? [{ v, parts }] : [];
     })
     .sort((a, b) => b.parts[0] - a.parts[0] || b.parts[1] - a.parts[1] || b.parts[2] - a.parts[2]);
   const best =
-    found.find(({ v }) => v["fdl:withdrawn"] === undefined && v["fdl:expired"] === undefined) ??
-    found[0];
+    found.find(({ v }) => !v["fdl:withdrawn"] && v["fdl:expired"] === undefined) ?? found[0];
   if (!best) throw new FdlError("no version " + revision);
   return best.v;
 }
@@ -202,19 +214,53 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isListed(value: unknown): value is Listed {
-  return (
-    isRecord(value) &&
-    typeof value["fdl:version"] === "string" &&
-    typeof value["fdl:commit"] === "string" &&
-    COMMIT.test(value["fdl:commit"]) &&
-    numbers(value["fdl:version"]) !== undefined &&
-    (value.hash === undefined || (typeof value.hash === "string" && HASH.test(value.hash))) &&
-    (value["fdl:published"] === undefined || typeof value["fdl:published"] === "string") &&
-    (value.path === undefined || typeof value.path === "string") &&
-    (value["fdl:withdrawn"] === undefined || typeof value["fdl:withdrawn"] === "string") &&
-    (value["fdl:expired"] === undefined || typeof value["fdl:expired"] === "string")
-  );
+function timestamp(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value))
+    return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString() === value.slice(0, -1) + ".000Z";
+}
+
+function listed(row: unknown): Listed {
+  if (!isRecord(row)) throw new FdlError("invalid version list");
+  const legacy = "fdl:version" in row;
+  const name = legacy ? row["fdl:version"] : row.name;
+  const {
+    path,
+    hash,
+    "fdl:commit": commit,
+    "fdl:withdrawn": withdrawn,
+    "fdl:published": published,
+    "fdl:expired": expired,
+  } = row;
+  if (
+    typeof name !== "string" ||
+    !numbers(name) ||
+    ("name" in row && name !== row.name) ||
+    typeof commit !== "string" ||
+    !COMMIT.test(commit) ||
+    "fdl:expiring" in row ||
+    ("fdl:catalog" in row && (!legacy || row["fdl:catalog"] !== "catalog/" + commit + "/")) ||
+    (path !== "datapackage-" + commit + ".json" &&
+      !(legacy && path === "commits/" + commit + ".json")) ||
+    (withdrawn !== undefined &&
+      (!legacy || expired !== undefined || typeof withdrawn !== "string" || !withdrawn.trim())) ||
+    (hash === undefined && expired === undefined && withdrawn === undefined) ||
+    (hash !== undefined && (typeof hash !== "string" || !HASH.test(hash))) ||
+    (published !== undefined && !timestamp(published)) ||
+    (expired !== undefined && !timestamp(expired))
+  )
+    throw new FdlError("invalid version list");
+  return {
+    legacy,
+    name,
+    path,
+    hash,
+    "fdl:commit": commit,
+    "fdl:published": published,
+    "fdl:expired": expired,
+    "fdl:withdrawn": withdrawn,
+  };
 }
 
 function isResource(value: unknown): value is Resource {
@@ -238,7 +284,7 @@ function isManifest(
     typeof body.$schema === "string" &&
     (body.$schema.endsWith("/schemas/v2/manifest.json") ||
       (legacy && body.$schema === "https://fdl.queria.io/profiles/2/datapackage.json")) &&
-    (body.id === undefined || typeof body.id === "string") &&
+    typeof body.id === "string" &&
     typeof body.name === "string" &&
     typeof body.created === "string" &&
     Array.isArray(body.resources) &&
@@ -258,13 +304,23 @@ function localUrl(url: string) {
   return url.endsWith("/") ? url : url + "/";
 }
 
+type Pin = Pick<Dependency, "id" | "version" | "commit" | "hash">;
+
+export function checkReleases(pins: Iterable<Pin>) {
+  const known = new Map<string, Pin>();
+  for (const pin of pins) {
+    const key = pin.id + "@" + pin.version;
+    const previous = known.get(key);
+    if (previous && (previous.commit !== pin.commit || previous.hash !== pin.hash))
+      throw new FdlError("Conflicting dependency pins for " + key);
+    known.set(key, pin);
+  }
+}
+
 function dependencies(manifest: Manifest) {
-  if (
-    "dependencies" in manifest &&
-    ("fdl:dependencies" in manifest || "fdl:definitions" in manifest)
-  )
-    throw new FdlError("Conflicting dependency lists");
-  const pins = "dependencies" in manifest ? manifest.dependencies : manifest["fdl:dependencies"];
+  if ("fdl:dependencies" in manifest || "fdl:definitions" in manifest)
+    throw new FdlError("Unsupported dependency lists");
+  const pins = manifest.dependencies;
   const entries: Record<string, Dependency> = Object.create(null);
   if (pins !== undefined) {
     if (!Array.isArray(pins)) throw new FdlError("invalid dependencies");
@@ -299,34 +355,63 @@ function dependencies(manifest: Manifest) {
       };
     }
   }
+  checkReleases(Object.values(entries));
   return entries;
-}
-
-function manifestPath(commit: string, path?: string) {
-  // Only the two known keys for the selected commit can receive credentials.
-  if (path === "commits/" + commit + ".json") return path;
-  return "datapackage-" + commit + ".json";
 }
 
 async function versionList(
   root: string,
   { fetch: request = globalThis.fetch, token, signal }: RequestOptions,
-  allowMissing = false,
 ) {
+  if (token) datasetRoot(root, token);
   const response = await request(root + "datapackage.json", authInit(token, signal));
   signal?.throwIfAborted();
-  if (response.status === 404 && allowMissing) return { id: undefined, list: [] };
   if (!response.ok) throw new FdlError("HTTP " + response.status + " reading datapackage.json");
   const body: unknown = await response.json();
   signal?.throwIfAborted();
-  if (!isRecord(body) || !Array.isArray(body.resources) || !body.resources.every(isListed))
-    throw new FdlError("invalid version list");
-  const id = body.id;
-  if (id !== undefined && typeof id !== "string") throw new FdlError("invalid dataset ID");
-  return { id, list: body.resources };
+  if (!isRecord(body) || !Array.isArray(body.resources)) throw new FdlError("invalid version list");
+  const { id, name } = body;
+  const list = body.resources.map(listed);
+  const hasOld = list.some((r) => r.legacy);
+  const oldOnly = hasOld && list.every((r) => r.legacy);
+  if (
+    hasOld &&
+    !oldOnly &&
+    (body.$schema !== "https://fdl.queria.io/schemas/v2/catalog.json" ||
+      body.profile !== "data-package-catalog")
+  )
+    throw new FdlError("invalid mixed version list");
+  if ((id !== undefined || !oldOnly) && (typeof id !== "string" || !UUID.test(id)))
+    throw new FdlError("invalid dataset ID");
+  if (typeof name !== "string" || !name.trim()) throw new FdlError("invalid dataset name");
+  const versions = new Set<string>(),
+    commits = new Set<string>();
+  let oldMajor = -1;
+  let previous: number[] | undefined;
+  for (const release of list) {
+    const current = release.name.split(".").map(Number);
+    if (release.legacy) {
+      if (previous) throw new FdlError("legacy release after modern release");
+      oldMajor = Math.max(oldMajor, current[0]);
+    } else {
+      if (!previous && oldMajor >= 0 && release.name !== String(oldMajor + 1) + ".0.0")
+        throw new FdlError("invalid first modern release");
+      if (
+        previous &&
+        (current[0] - previous[0] || current[1] - previous[1] || current[2] - previous[2]) <= 0
+      )
+        throw new FdlError("release numbers must increase");
+      previous = current;
+    }
+    if (versions.has(release.name) || commits.has(release["fdl:commit"]))
+      throw new FdlError("duplicate version or commit");
+    versions.add(release.name);
+    commits.add(release["fdl:commit"]);
+  }
+  return { id, name, list };
 }
 
-/** All releases in catalog order, including withdrawn and expired entries. */
+/** All releases in catalog order, including expired entries. */
 export async function versions(
   ref: string,
   options: RequestOptions & RegistryOptions = {},
@@ -335,13 +420,12 @@ export async function versions(
   if (version !== undefined) throw new FdlError("versions expects an unversioned package name");
   const { list } = await versionList(root, options);
   return list.map((entry) => ({
-    version: entry["fdl:version"],
+    version: entry.name,
     commit: entry["fdl:commit"],
     published: entry["fdl:published"],
-    expired: entry["fdl:expired"] !== undefined,
-    withdrawn: entry["fdl:withdrawn"] !== undefined,
+    expired: entry["fdl:expired"] !== undefined || entry["fdl:withdrawn"] !== undefined,
     hash: entry.hash,
-    manifestUrl: root + manifestPath(entry["fdl:commit"], entry.path),
+    manifestUrl: root + entry.path,
   }));
 }
 
@@ -354,51 +438,47 @@ async function verify(bytes: ArrayBuffer, expected: string, kind = "manifest") {
 }
 
 /** Resolve a version once. A published version needs just the version list. */
-export async function resolve(ref: string, options: ResolveOptions = {}): Promise<Dataset> {
+export async function resolve(
+  ref: string,
+  options: ResolveOptions = {},
+): Promise<Dataset & { readonly catalogUrl: string }> {
   const { root, version: suffix } = packageRoot(ref, options.registry);
   if (suffix !== undefined && options.version !== undefined)
     throw new FdlError("choose either @version or the version option");
   const { version = suffix ?? "latest", token, fetch: request = globalThis.fetch } = options;
   const byCommit = COMMIT.test(version);
-  const { list, id } = await versionList(root, options, byCommit);
+  const { list, id, name } = await versionList(root, options);
   const entry = byCommit ? list.find((v) => v["fdl:commit"] === version) : select(list, version);
-  if (entry?.["fdl:withdrawn"] !== undefined)
-    throw new ExpiredError("version withdrawn: " + entry["fdl:withdrawn"]);
-  if (entry?.["fdl:expired"] !== undefined)
+  if (!entry) throw new FdlError("no version " + version);
+  if (entry["fdl:withdrawn"]) throw new FdlError("version withdrawn: " + entry.name);
+  if (entry["fdl:expired"] !== undefined)
     throw new ExpiredError("version expired at " + entry["fdl:expired"]);
-  const commit = entry?.["fdl:commit"] ?? version;
-  const key = manifestPath(commit, entry?.path);
+  if (!entry.hash) throw new FdlError("missing published manifest hash");
+  const { legacy, path: key, hash, "fdl:commit": commit } = entry;
   async function loadManifest(signal?: AbortSignal): Promise<Manifest> {
-    if (entry && !entry.hash) throw new FdlError("missing published manifest hash");
     const response = await request(root + key, authInit(token, signal));
     signal?.throwIfAborted();
     if (!response.ok) throw new FdlError("HTTP " + response.status + " reading " + key);
     const bytes = await response.arrayBuffer();
     signal?.throwIfAborted();
-    if (entry?.hash) await verify(bytes, entry.hash);
+    await verify(bytes, hash);
     signal?.throwIfAborted();
     const body: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!isRecord(body)) throw new FdlError("invalid manifest for " + commit);
-    if (body["fdl:withdrawn"] !== undefined)
-      throw new ExpiredError("commit withdrawn: " + String(body["fdl:withdrawn"]));
-    if (body["fdl:expired"] !== undefined)
-      throw new ExpiredError("commit expired: " + String(body["fdl:expired"]));
-    if (!isManifest(body, commit, key.startsWith("commits/")))
-      throw new FdlError("invalid manifest for " + commit);
-    const legacyId = body["fdl:id"];
+    if (legacy && !("id" in body)) body.id = body["fdl:id"];
     if (
-      legacyId !== undefined &&
-      (typeof legacyId !== "string" ||
-        !UUID.test(legacyId) ||
-        (body.id !== undefined && body.id !== legacyId))
+      !isManifest(body, commit, legacy) ||
+      "fdl:expiring" in body ||
+      "fdl:withdrawn" in body ||
+      "fdl:expired" in body ||
+      ("fdl:id" in body && (!legacy || body["fdl:id"] !== body.id))
     )
+      throw new FdlError("invalid manifest for " + commit);
+    if (!UUID.test(body.id) || (id !== undefined && body.id !== id))
       throw new FdlError("dataset ID mismatch");
-    const manifestId = body.id ?? legacyId;
-    if (id !== undefined && manifestId !== undefined && manifestId !== id)
-      throw new FdlError("dataset ID mismatch");
+    if (body.name !== name) throw new FdlError("dataset name mismatch");
     return body;
   }
-  // Only the description can confirm that an unpublished commit exists and is live.
   let cached: Manifest | undefined;
   let pending: Promise<Manifest> | undefined;
   async function description({ signal }: Cancellation = {}) {
@@ -449,12 +529,11 @@ export async function resolve(ref: string, options: ResolveOptions = {}): Promis
     return { bytes, text, json: async (options) => JSON.parse(await text(options)) as unknown };
   }
 
-  const unpublished = entry ? undefined : await description(options);
   return {
-    id: id ?? unpublished?.id,
-    hash: entry?.hash,
+    id: id ?? (await description(options)).id,
+    hash,
     manifestUrl: root + key,
-    version: entry?.["fdl:version"],
+    version: entry.name,
     commit,
     catalogUrl: catalogUrl(root, commit),
     resource,

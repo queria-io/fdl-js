@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { versions, resolve, ExpiredError, FdlError } from "../src/index.js";
+import { connectCatalog, versions, resolve, ExpiredError, FdlError } from "../src/index.js";
 
 const hash = (body: unknown) =>
   "sha256:" + createHash("sha256").update(JSON.stringify(body)).digest("hex");
@@ -12,6 +12,11 @@ const list = read("datapackage.json");
 const last = list.resources[2];
 const commit = last["fdl:commit"];
 const manifest = read(last.path);
+const expired = "2027-01-02T00:00:00Z";
+function release(name: string, i: number) {
+  const id = commit.slice(0, -6) + String(i).padStart(6, "0");
+  return { ...last, name, path: "datapackage-" + id + ".json", "fdl:commit": id };
+}
 
 function serve(catalog: unknown = list, description: unknown = manifest) {
   const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
@@ -47,7 +52,7 @@ it("pins the catalog with one request and fetches the description only on demand
 });
 
 it("resolves exact versions, caret ranges, numeric ordering and published IDs", async () => {
-  serve({ resources: [{ ...last, "fdl:version": "2.10.0" }, ...list.resources] });
+  serve({ ...list, resources: [...list.resources, release("2.10.0", 0)] });
   for (const [version, expected] of [
     ["latest", "2.10.0"],
     ["^1", "1.0.0"],
@@ -62,40 +67,69 @@ it("resolves exact versions, caret ranges, numeric ordering and published IDs", 
     await expect(resolve(root, { version })).rejects.toThrow(FdlError);
 });
 
-it.each(["fdl:expired", "fdl:withdrawn"])("skips %s and rejects a direct request", async (key) => {
-  serve({ resources: [...list.resources.slice(0, 2), { ...last, [key]: "reason" }] });
+it("skips expired versions and rejects direct requests", async () => {
+  serve({
+    ...list,
+    resources: [
+      ...list.resources.slice(0, 2),
+      { ...last, hash: undefined, "fdl:expired": expired },
+    ],
+  });
   expect((await resolve(root, { version: "^2" })).version).toBe("2.0.0");
   for (const version of [commit, "2.0.1"])
     await expect(resolve(root, { version })).rejects.toThrow(ExpiredError);
 });
 
-it("verifies an unpublished ID through its description", async () => {
-  const fetch = serve(null);
-  const data = await resolve(root, { version: commit });
-  expect(data.version).toBeUndefined();
-  expect(await data.describe()).toEqual(manifest);
-  expect(fetch).toHaveBeenCalledTimes(2);
-  serve(null, { "fdl:withdrawn": "gone" });
-  await expect(resolve(root, { version: commit })).rejects.toThrow(ExpiredError);
+it("does not probe an unlisted commit or fall back on a missing release index", async () => {
+  for (const index of [null, { ...list, resources: list.resources.slice(0, 2) }]) {
+    const fetch = serve(index);
+    await expect(resolve(root, { version: commit })).rejects.toThrow(FdlError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  }
 });
-
+it("fails closed on invalid root identity, duplicate assignments and ambiguous states", async () => {
+  for (const patch of [
+    { id: undefined },
+    { id: "invalid" },
+    { name: undefined },
+    { name: "  " },
+    { resources: [...list.resources, release(last.name, 0)] },
+    { resources: [...list.resources, { ...last, name: "4.0.0" }] },
+    ...[
+      { "fdl:version": "4.0.0" },
+      { "fdl:withdrawn": "gone" },
+      { "fdl:expiring": true },
+      { "fdl:expired": null },
+      { "fdl:expired": "2027-02-31T00:00:00Z" },
+      { path: undefined },
+      { path: list.resources[0].path },
+      { name: "bad" },
+    ].map((data) => ({ resources: [{ ...last, ...data }] })),
+  ]) {
+    const fetch = serve({ ...list, ...patch });
+    await expect(resolve(root)).rejects.toThrow(FdlError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  }
+});
 it("checks the version and schema when describing a package", async () => {
   for (const patch of [
     { "fdl:commit": "wrong" },
     { $schema: "unknown" },
+    { name: "wrong" },
+    { id: undefined },
     { "fdl:withdrawn": "gone" },
   ]) {
     const body = { ...manifest, ...patch };
-    serve({ resources: [{ ...last, hash: hash(body) }] }, body);
+    serve({ ...list, resources: [{ ...last, hash: hash(body) }] }, body);
     await expect((await resolve(root)).describe()).rejects.toThrow(FdlError);
   }
 });
 
 it("does not send credentials to URLs from version data", async () => {
-  const fetch = serve({ resources: [{ ...last, path: "https://elsewhere.example.org" }] });
-  await (await resolve(root, { token: "test" })).describe();
-  expect(fetch.mock.calls[1]?.[0]).toBe(root + last.path);
-  serve({ resources: [{ ...last, "fdl:commit": "../bad" }] });
+  const fetch = serve({ ...list, resources: [{ ...last, path: "https://elsewhere.example.org" }] });
+  await expect(resolve(root, { token: "test" })).rejects.toThrow(FdlError);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  serve({ ...list, resources: [{ ...last, "fdl:commit": "../bad" }] });
   await expect(resolve(root)).rejects.toThrow(FdlError);
 });
 
@@ -117,51 +151,47 @@ it("fails closed on denied access", async () => {
   await expect(resolve(root, { version: commit })).rejects.toThrow("403");
 });
 
-it("uses only the exact listed legacy path with no fallback on 404", async () => {
-  const fetch = serve({ resources: [{ ...last, path: "commits/" + commit + ".json" }] }, null);
-  const db = await resolve(root, { fetch });
-  await expect(db.describe()).rejects.toThrow(/404/);
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    root + "datapackage.json",
-    root + "commits/" + commit + ".json",
-  ]);
+it("rejects legacy paths without fetching them", async () => {
+  const fetch = serve({ resources: [{ ...last, path: "commits/" + commit + ".json" }] });
+  await expect(resolve(root)).rejects.toThrow(FdlError);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
-
 it("does not retry an unauthorized, withdrawn or expired description at an alternate URL", async () => {
   for (const status of [302, 401, 403, 500, "fdl:withdrawn", "fdl:expired"]) {
     const fetch = vi.fn(async (url: string) => {
       if (url === root + "datapackage.json")
-        return Response.json({ resources: [{ ...last, hash: hash({ [status]: "removed" }) }] });
+        return Response.json({
+          ...list,
+          resources: [{ ...last, hash: hash({ [status]: "removed" }) }],
+        });
       return typeof status === "number"
         ? new Response(null, { status })
         : Response.json({ [status]: "removed" });
     });
     const dataset = await resolve(root, { fetch });
-    await expect(dataset.describe()).rejects.toThrow(
-      typeof status === "number" ? FdlError : ExpiredError,
-    );
+    await expect(dataset.describe()).rejects.toThrow(FdlError);
     expect(fetch).toHaveBeenCalledTimes(2);
   }
 });
 
 it("lists releases in catalog order with status and a single authenticated request", async () => {
   const fetch = serve({
+    ...list,
     resources: [
-      { ...last, "fdl:withdrawn": "gone" },
-      { ...list.resources[0], "fdl:expired": "expired" },
+      { ...last, "fdl:version": last.name },
+      { ...list.resources[0], "fdl:version": "1.0.0", "fdl:expired": expired },
     ],
   });
   expect(await versions(root, { token: "test" })).toMatchObject([
     {
       version: "2.0.1",
       commit,
-      withdrawn: true,
       expired: false,
       published: last["fdl:published"],
       hash: last.hash,
       manifestUrl: root + last.path,
     },
-    { version: "1.0.0", expired: true, withdrawn: false },
+    { version: "1.0.0", expired: true },
   ]);
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
     root + "datapackage.json",
@@ -171,8 +201,9 @@ it("lists releases in catalog order with status and a single authenticated reque
 
 it("selects the highest numeric release within FDL ranges", async () => {
   serve({
+    ...list,
     resources: ["0.0.3", "0.0.4", "0.3.1", "0.4.0", "1.0.0", "1.0.9", "1.1.0", "2.0.0"].map(
-      (version) => ({ ...last, "fdl:version": version }),
+      release,
     ),
   });
   for (const [version, expected] of Object.entries({
@@ -205,10 +236,10 @@ it("verifies exact bytes before parsing and retries only on explicit demand", as
 });
 
 it("requires a valid digest for published descriptions and checks dataset identity", async () => {
-  serve({ resources: [{ ...last, hash: "sha256:bad" }] });
+  serve({ ...list, resources: [{ ...last, hash: "sha256:bad" }] });
   await expect(resolve(root)).rejects.toThrow(FdlError);
-  const fetch = serve({ resources: [{ ...last, hash: undefined }] });
-  await expect((await resolve(root)).describe()).rejects.toThrow("missing published manifest hash");
+  const fetch = serve({ ...list, resources: [{ ...last, hash: undefined }] });
+  await expect(resolve(root)).rejects.toThrow(FdlError);
   expect(fetch).toHaveBeenCalledTimes(1);
   serve({ ...list, id: commit });
   await expect((await resolve(root)).describe()).rejects.toThrow("dataset ID mismatch");
@@ -225,6 +256,7 @@ it("keeps a description without table paths pinned when a new release appears", 
     ],
   };
   const releases = {
+    ...list,
     resources: [...list.resources.slice(0, 2), { ...last, hash: hash(description) }],
   };
   const fetch = serve(releases, description);
@@ -235,7 +267,6 @@ it("keeps a description without table paths pinned when a new release appears", 
     name: "2.0.2",
     path: `datapackage-${next}.json`,
     "fdl:commit": next,
-    "fdl:version": "2.0.2",
   });
   expect((await resolve(root)).catalogUrl).toBe(root + "rest/" + next);
   expect(pinned.catalogUrl).toBe(root + "rest/" + commit);
@@ -285,4 +316,43 @@ it("rejects malformed names before sending tokens and never retries another regi
   expect(fetch).not.toHaveBeenCalled();
   await expect(resolve("a/b", { registry: root })).rejects.toThrow("404");
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([root + "a/b/datapackage.json"]);
+});
+
+it("rejects ambiguous URL roots before sending any request", async () => {
+  const fetch = vi.fn();
+  for (const invalid of [
+    "https://a:b@host/",
+    "https://@host/",
+    "https://host:0/",
+    "https://host/a b",
+    "https://host/a\\b",
+    "https://host/a/../b",
+    "https://host/./b",
+    "https://host/a/%2e./b",
+    "https://host/a%2Fb",
+    "https://host/a%5cb",
+    "https://host/?x",
+    "https://host/#x",
+  ]) {
+    await expect(resolve(invalid, { fetch })).rejects.toThrow(FdlError);
+    await expect(resolve("demo/pkg", { registry: invalid, fetch })).rejects.toThrow(FdlError);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("blocks bearer tokens on insecure remote hosts and allows loopback", async () => {
+  const fetch = vi.fn(async () => Response.json(list));
+  const options = { token: "test", fetch };
+  await expect(
+    resolve("demo/pkg", { ...options, registry: "http://host.example/" }),
+  ).rejects.toThrow(/HTTPS/);
+  await expect(versions("http://localhost.example/", options)).rejects.toThrow(/HTTPS/);
+  await expect(connectCatalog("http://host.example/rest/" + commit, options)).rejects.toThrow(
+    /HTTPS/,
+  );
+  expect(fetch).not.toHaveBeenCalled();
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    await resolve("http://" + host + ":3000/demo/pkg/", options);
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
 });

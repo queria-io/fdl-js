@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { resolve, FdlError } from "../src/index.js";
+import { connect, resolve, FdlError } from "../src/index.js";
 
 const hash = (body: unknown) =>
   "sha256:" + createHash("sha256").update(JSON.stringify(body)).digest("hex");
@@ -17,6 +17,7 @@ const pin = {
 function source(pins?: unknown, legacy = false, extra: Record<string, unknown> = {}) {
   const body = {
     $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
+    id: commit,
     name: "finance",
     created: "2026-01-01T00:00:00Z",
     "fdl:commit": commit,
@@ -28,7 +29,16 @@ function source(pins?: unknown, legacy = false, extra: Record<string, unknown> =
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer parent");
     if (url === root + "datapackage.json")
       return Response.json({
-        resources: [{ "fdl:version": "1.2.3", "fdl:commit": commit, hash: hash(body) }],
+        name: "finance",
+        id: commit,
+        resources: [
+          {
+            path: "datapackage-" + commit + ".json",
+            name: "1.2.3",
+            "fdl:commit": commit,
+            hash: hash(body),
+          },
+        ],
       });
     expect(url).toBe(root + "datapackage-" + commit + ".json");
     return Response.json(body);
@@ -56,18 +66,13 @@ it.each(["fdl:dependencies", "fdl:definitions"])(
   async (key) => {
     const fetch = source([pin], false, { [key]: [pin] });
     const db = await resolve(root, { token: "parent", fetch });
-    await expect(db.dependencies()).rejects.toThrow(/Conflicting dependency lists/);
+    await expect(db.dependencies()).rejects.toThrow(/Unsupported dependency lists/);
   },
 );
 
-it("keeps reading direct data pins from earlier published releases", async () => {
+it("rejects retired dependency keys even without dependencies", async () => {
   const db = await resolve(root, { token: "parent", fetch: source([pin], true) });
-  expect((await db.dependencies()).company?.commit).toBe(pin.commit);
-});
-
-it("does not treat legacy definitions as data dependencies", async () => {
-  const db = await resolve(root, { token: "parent", fetch: source(undefined, true) });
-  expect(Object.keys(await db.dependencies())).toEqual([]);
+  await expect(db.dependencies()).rejects.toThrow(/Unsupported dependency lists/);
 });
 
 it.each([
@@ -101,5 +106,21 @@ it("lists file pins without opening files or deriving HTTP endpoints", async () 
   const deps = await (await resolve(root, { token: "parent", fetch })).dependencies();
   expect(Object.getPrototypeOf(deps)).toBeNull();
   expect(deps.__proto__).toEqual({ ...pin, name: "__proto__", url: "file:///tmp/archive/" });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("connects an alias with pins and no local resources without requesting REST", async () => {
+  const fetch = source([pin]);
+  const db = await connect({ parent: { url: root, fetch, token: "parent" } });
+  expect(db.datasets.parent).not.toHaveProperty("catalogUrl");
+  expect((await db.datasets.parent.dependencies()).company?.commit).toBe(pin.commit);
+  await expect(db.query('SELECT * FROM "parent.main.missing"')).rejects.toThrow(/no tables/);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("rejects incompatible releases of the same dataset version under different aliases", async () => {
+  const fetch = source([pin, { ...pin, name: "mirror", hash: "sha256:" + "b".repeat(64) }]);
+  const parent = await resolve(root, { token: "parent", fetch });
+  await expect(parent.dependencies()).rejects.toThrow(/Conflicting dependency pins/);
   expect(fetch).toHaveBeenCalledTimes(2);
 });

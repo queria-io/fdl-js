@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, expectTypeOf, it, vi } from "vitest";
-import { FdlError, resolve } from "../src/index.js";
+import { FdlError, resolve, connect } from "../src/index.js";
 
 const root = "https://data.example.org/models/";
 const commit = "01a2c94b-1549-7234-8594-079f990ffcd5";
@@ -22,18 +22,21 @@ async function open(
 ) {
   const manifest = JSON.stringify({
     $schema: "https://fdl.queria.io/schemas/v2/manifest.json",
+    id: commit,
     name: "models",
     created: "2026-12-31T00:00:00Z",
     "fdl:commit": commit,
     resources,
   });
   const release = {
-    "fdl:version": "1.0.0",
+    path: key,
+    name: "1.0.0",
     "fdl:commit": commit,
     hash: "sha256:" + digest(manifest),
   };
   const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
-    if (url === root + "datapackage.json") return Response.json({ resources: [release] });
+    if (url === root + "datapackage.json")
+      return Response.json({ id: commit, name: "models", resources: [release] });
     if (url === root + key) return new Response(corruptManifest ? manifest + " " : manifest);
     return asset();
   });
@@ -42,7 +45,7 @@ async function open(
 }
 
 it("reads a logical name on demand from the pinned package, without opening a table", async () => {
-  const { dataset, fetch } = await open([{ ...entry, "fdl:sourcePath": "private/model.json" }]);
+  const { dataset, fetch } = await open();
   const resource = dataset.resource("model");
   expectTypeOf(resource.bytes).returns.toEqualTypeOf<Promise<Uint8Array>>();
   expectTypeOf(resource.text).returns.toEqualTypeOf<Promise<string>>();
@@ -141,4 +144,19 @@ it("honors cancellation before and during a read without poisoning the handle", 
     name: "AbortError",
   });
   expect(await resource.text()).toBe(text);
+});
+
+it("opens file packages without REST, even for invalid table queries", async () => {
+  const { dataset, fetch } = await open();
+  expect(dataset.catalogUrl).toBe(root + "rest/" + commit);
+  fetch.mockClear();
+  const db = await connect(root, { fetch });
+  expect(db).not.toHaveProperty("catalogUrl");
+  expect(await db.resource("model").json()).toEqual(model);
+  await expect(db.query('SELECT * FROM "main.missing"')).rejects.toThrow(/no tables/);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    root + "datapackage.json",
+    root + key,
+    root + entry.path,
+  ]);
 });

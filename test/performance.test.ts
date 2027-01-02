@@ -36,11 +36,13 @@ it("bounds requests and response bytes for repeated and changed filters", async 
     };
   }
 
-  // The cold budget includes package discovery and catalog initialization.
+  // The cold budget includes one verified description in addition to table discovery.
+  const descriptionBytes = 4_331;
+  expect(reads[1]).toEqual({ parquet: false, bytes: descriptionBytes });
   const cold = await query(7);
   expect(cold.parquet).toBe(1);
-  expect(cold.count).toBeLessThanOrEqual(9);
-  expect(cold.bytes).toBeLessThanOrEqual(41_012);
+  expect(cold.count).toBeLessThanOrEqual(9 + 1);
+  expect(cold.bytes).toBeLessThanOrEqual(41_012 + descriptionBytes);
 
   const cached = { count: 0, bytes: 0, parquet: 0 };
   // The first whole-file range also covers subsequent column reads.

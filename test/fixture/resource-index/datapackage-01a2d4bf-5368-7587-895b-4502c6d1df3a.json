@@ -1,0 +1,62 @@
+{
+  "$schema": "https://fdl.queria.io/schemas/v2/manifest.json",
+  "id": "01a2d4bf-50e0-78e4-9de7-dc332768b3ff",
+  "name": "reports",
+  "resources": [
+    {
+      "name": "fdl.resources",
+      "type": "table",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "type": "string",
+            "name": "name"
+          },
+          {
+            "type": "string",
+            "name": "path"
+          },
+          {
+            "type": "string",
+            "name": "mediatype"
+          },
+          {
+            "type": "integer",
+            "name": "bytes"
+          },
+          {
+            "type": "string",
+            "name": "hash"
+          }
+        ]
+      },
+      "mediatype": "application/vnd.apache.parquet"
+    },
+    {
+      "name": "README.md",
+      "path": "assets/60a0965a41bfe29c9c1a373b1e52b1781e96905a39efbe3c5fb22f421f05a135",
+      "bytes": 10,
+      "hash": "sha256:60a0965a41bfe29c9c1a373b1e52b1781e96905a39efbe3c5fb22f421f05a135",
+      "mediatype": "text/markdown",
+      "fdl:about": [""],
+      "fdl:role": "guide"
+    }
+  ],
+  "licenses": [
+    {
+      "name": "CC0-1.0",
+      "title": "CC0 1.0 Universal",
+      "path": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "fdl:commercialUse": true,
+      "fdl:shareAlike": false,
+      "fdl:attributionRequired": false
+    }
+  ],
+  "fdl:author": {
+    "name": "Test"
+  },
+  "fdl:message": "Fixture",
+  "fdl:commit": "01a2d4bf-5368-7587-895b-4502c6d1df3a",
+  "created": "2027-01-02T04:53:58Z"
+}

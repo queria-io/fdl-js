@@ -16,7 +16,7 @@ import {
   type Dataset,
   datasetRoot,
   FdlError,
-  resolve,
+  resolvePackage,
   type RequestOptions,
   type ResolveOptions,
   type RegistryOptions,
@@ -37,7 +37,7 @@ export type Connection = Dataset & Query;
 export type MultiConnection = Query & { readonly datasets: Readonly<Record<string, Dataset>> };
 
 async function pin(source: DatasetSource) {
-  if (!("from" in source)) return resolve(source.url, source);
+  if (!("from" in source)) return resolvePackage(source.url, source);
   const { from, dependency, trustedRoot, token, fetch, signal } = source;
   const pins = await from.dependencies({ signal });
   const entry = Object.hasOwn(pins, dependency) ? pins[dependency] : undefined;
@@ -49,21 +49,28 @@ async function pin(source: DatasetSource) {
       : token !== undefined || fetch !== undefined
   )
     throw new FdlError("Expected matching trustedRoot for " + dependency);
-  const dataset = await resolve(entry.url, { version: entry.commit, token, fetch, signal });
+  const resolved = await resolvePackage(entry.url, {
+    ...source,
+    version: entry.commit,
+    token,
+    fetch,
+    signal,
+  });
+  const { dataset } = resolved;
   if (dataset.version !== entry.version || dataset.hash !== entry.hash || dataset.id !== entry.id)
     throw new FdlError("Dependency pin mismatch: " + dependency);
-  return dataset;
+  return resolved;
 }
 
 async function open(source: DatasetSource, expected?: ProjectPin) {
-  const dataset = await pin(source);
+  const { dataset, catalog } = await pin(source);
   if (expected) verifyPin(dataset, expected);
   const description = await dataset.describe(source);
   if (!description.resources.some((r) => r.type === "table")) {
     const { catalogUrl: _candidate, ...withoutCatalog } = dataset;
     return { dataset: withoutCatalog };
   }
-  const reader = await openCatalog(dataset.catalogUrl, source);
+  const reader = await catalog(source.signal);
   return { dataset, reader: { ...reader, sort: sortCache(source.sortCacheBytes) } };
 }
 

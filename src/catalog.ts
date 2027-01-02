@@ -1,6 +1,6 @@
 import { type restCatalogLoadTable } from "icebird";
 import { parseIcebergJson } from "icebird/src/json.js";
-import { FdlError } from "./repo.js";
+import { COMMIT, FdlError } from "./repo.js";
 import type { transport } from "./transport.js";
 
 export type Metadata = Awaited<ReturnType<typeof restCatalogLoadTable>>["metadata"];
@@ -40,7 +40,9 @@ export async function catalogAt(
     (prefix && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))
   )
     throw new FdlError("Invalid catalog prefix");
-  const tables = new Map<string, Metadata>();
+  const catalog = url.slice(0, url.lastIndexOf("/rest/")) + "/catalog/";
+  const pinned = catalog + url.split("/").at(-1) + "/";
+  const tables = new Map<string, { metadata: Metadata; shared?: string }>();
   return async (ref: string, signal?: AbortSignal, read?: Read) => {
     signal?.throwIfAborted();
     const cached = tables.get(ref);
@@ -57,12 +59,33 @@ export async function catalogAt(
     );
     const metadata = body.metadata;
     if (!isTable(metadata)) throw new FdlError("Invalid Iceberg metadata for " + ref);
-    const expected =
-      url.slice(0, url.lastIndexOf("/rest/")) + "/catalog/" + url.split("/").at(-1) + "/";
-    if (!new URL(metadata.location).href.startsWith(expected))
+    const pointer = body["metadata-location"];
+    const shared = catalog + "shared/";
+    const location = metadata.location;
+    if (location.startsWith(shared)) {
+      const id = location.slice(shared.length).split("/")[0];
+      if (
+        !id ||
+        !COMMIT.test(id) ||
+        ![ns, table].every((name) => /^[a-z_][a-z0-9_]*$/.test(name)) ||
+        location !== shared + id + "/" + ns + "." + table ||
+        pointer !== location + "/metadata/v1.metadata.json" ||
+        !ordinarySnapshot(metadata, id)
+      )
+        throw new FdlError("Invalid shared Iceberg table for " + ref);
+      const entry = { metadata, shared: location + "/metadata/" };
+      tables.set(ref, entry);
+      return entry;
+    }
+    if (
+      !new URL(location).href.startsWith(pinned) ||
+      (pointer !== undefined &&
+        (typeof pointer !== "string" || !new URL(pointer).href.startsWith(pinned)))
+    )
       throw new FdlError("Iceberg table outside pinned commit");
-    tables.set(ref, metadata);
-    return metadata;
+    const entry = { metadata, shared: undefined };
+    tables.set(ref, entry);
+    return entry;
   };
 }
 
@@ -78,5 +101,43 @@ function isTable(m: unknown): m is Metadata {
     ) &&
     Array.isArray(m["partition-specs"]) &&
     Array.isArray(m.snapshots)
+  );
+}
+
+function nonSpatial(type: unknown, depth = 0): boolean {
+  if (typeof type === "string") return !/^geo/i.test(type);
+  if (depth > 64 || !record(type)) return false;
+  if (type.type === "list") return nonSpatial(type.element, depth + 1);
+  if (type.type === "map")
+    return nonSpatial(type.key, depth + 1) && nonSpatial(type.value, depth + 1);
+  return (
+    type.type === "struct" &&
+    Array.isArray(type.fields) &&
+    type.fields.every((field) => record(field) && nonSpatial(field.type, depth + 1))
+  );
+}
+
+// The shared layout represents a single FDL snapshot without deletion
+// vectors or spatial columns. Keep the ordinary commit layout for those.
+function ordinarySnapshot(m: Metadata, origin: string) {
+  // The FDL writer uses the creation UUIDv7's 48-bit timestamp as its
+  // snapshot ID and sequence number, even after the first release expires.
+  const sequence = Number.parseInt(origin.slice(0, 13).replace("-", ""), 16);
+  const snapshot = m.snapshots?.[0];
+  return (
+    m["format-version"] === 3 &&
+    m.snapshots?.length === 1 &&
+    snapshot != null &&
+    m["last-sequence-number"] === sequence &&
+    m["last-updated-ms"] === sequence &&
+    m["current-snapshot-id"] === sequence &&
+    snapshot["snapshot-id"] === sequence &&
+    snapshot["sequence-number"] === sequence &&
+    snapshot["timestamp-ms"] === sequence &&
+    snapshot["manifest-list"] === m.location + "/metadata/snap-1.avro" &&
+    snapshot.summary?.operation === "append" &&
+    !Object.keys(snapshot.summary).some((name) => /delete|dvs/.test(name)) &&
+    m.schemas.length === 1 &&
+    m.schemas[0]?.fields.every((field) => nonSpatial(field?.type))
   );
 }

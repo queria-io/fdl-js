@@ -84,3 +84,11 @@ Icebird 0.10.10 selects Bloom filters inside the scan after reading the footer. 
 The read-only `icebergResolver(catalogUrl)` and SQL use the same pinned reader. Prediction defaults on for this resolver and off for SQL (`prefetchMetadata`). For a simple namespace and table, start bounded reads of `snap-1.avro` and `data.avro` alongside the table request. Use the bytes only for paths actually selected by Icebird. Other layouts may waste two reads. Large data manifests require a suffix request. A large list can require a size check and full read.
 
 The optional store wrapper `metadataCache()` retains up to 16 completed entries of at most 256 KiB for 30 seconds. Its keys include store identity and commit. Use one cache per access scope and a fresh wrapper per request. Predictions belong to that request. Connection-level validated table metadata and the normal Parquet range cache keep their existing lifetimes.
+
+## Reading shared snapshots
+
+The pinned REST `metadata-location` can point to `catalog/shared/<id>/<schema>.<table>/metadata/v1.metadata.json` under the same dataset root. Verify the table name, inline location and manifest list path. The timestamp in the lowercase creation UUIDv7 must match the snapshot ID, sequence and update time. Keep using the selected catalog without resolving the original release. Shared tables have a single Iceberg v3 append snapshot. Struct, list and map fields are supported. Tables with deletion information or spatial fields use commit-specific locations.
+
+Only `snap-1.avro` and `data.avro` may be read from that directory after validation. SQL scopes access to each table. A standalone `icebergResolver` grants access to all tables loaded through it. Use separate resolvers to isolate tables. Prediction can waste two requests per table started before the first shared response is validated. Subsequent table loads on that connection skip predictions.
+
+The publisher must retain shared objects while references remain. Readers cannot verify this retention policy. Missing objects fail the read.

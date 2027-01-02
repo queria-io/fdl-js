@@ -12,6 +12,10 @@ export async function openCatalog(url: string, options: RequestOptions & RangeOp
   const io = transport(root, options);
   const load = await catalogAt(catalogUrl, io, options.signal);
   const wrap = options.prefetchMetadata ? metadataCache() : undefined;
+  // Once REST selects a shared snapshot, stop guessing commit-relative
+  // paths. The catalog already retains parsed responses. Leave cache space
+  // for the two verified manifests per table.
+  let sawShared = false;
   function session(signal?: AbortSignal) {
     // Completed metadata can cross queries. Speculative requests and cancellation cannot.
     const store = wrap?.({
@@ -55,20 +59,40 @@ export async function openCatalog(url: string, options: RequestOptions & RangeOp
         return body;
       },
     });
+    const shared = new Set<string>();
+    let pinned = false;
     return {
-      load(table: string) {
-        return load(
+      async load(table: string) {
+        const entry = await load(
           table,
           signal,
-          store ? (path) => store.text(path.slice(root.length)) : undefined,
+          store && !sawShared ? (path) => store.text(path.slice(root.length)) : undefined,
         );
+        if (entry.shared) {
+          sawShared = true;
+          shared.add(entry.shared + "snap-1.avro");
+          shared.add(entry.shared + "data.avro");
+        } else pinned = true;
+        return entry.metadata;
       },
       async reader(path: string, length?: number) {
         signal?.throwIfAborted();
         const url = new URL(path);
-        if (!url.pathname.endsWith(".avro")) return io.reader(path, length, signal);
+        if (!url.pathname.endsWith(".avro")) {
+          if (
+            url.href.startsWith(root + "catalog/shared/") ||
+            (shared.size &&
+              !pinned &&
+              (!url.pathname.endsWith(".parquet") || url.href.startsWith(root + "catalog/")))
+          )
+            throw new FdlError("Unexpected shared Iceberg object");
+          return io.reader(path, length, signal);
+        }
         if (
-          !url.href.startsWith(root + "catalog/" + commit + "/") ||
+          !(
+            shared.has(path) ||
+            (pinned && url.href.startsWith(root + "catalog/" + commit + "/"))
+          ) ||
           url.search ||
           url.hash ||
           /%(?:25|2f|5c)/i.test(url.pathname)

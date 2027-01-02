@@ -198,6 +198,8 @@ CTEs and FROM subqueries may rename columns across multiple steps, including a s
 
 ## Advanced access and migration
 
+In development builds, unchanged tables can share snapshots across commits. Use the same SQL and connection options. The reader checks the pinned REST `metadata-location` and can still read the selected release after the originating release expires if the shared objects remain available. Once the connection recognizes a shared snapshot, it stops predicting commit-specific Avro paths.
+
 - `icebergResolver` supplies an Icebird resolver for a pinned catalog. It prefetches metadata by default. Set `prefetchMetadata` to false to disable it. Other Iceberg clients need their own credentials.
 - `metadataCache()` wraps stores with `id`, `text`, `size` and `range`. Use one wrapper per access policy, unique IDs per dataset and access scope, and stop ranges at EOF. Only completed table definitions and Avro reads are shared for up to 30 seconds, 16 entries and 256 KiB per entry. Stores without an ID pass through.
 - Since 0.36, import SQL functions from the package root. SQL has no physical row offsets. Keep applications requiring the old file readers on exactly 0.35.0 until migrated.

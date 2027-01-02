@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { versions, resolve, ExpiredError, FdlError } from "../src/index.js";
+import { connectCatalog, versions, resolve, ExpiredError, FdlError } from "../src/index.js";
 
 const hash = (body: unknown) =>
   "sha256:" + createHash("sha256").update(JSON.stringify(body)).digest("hex");
@@ -313,4 +313,43 @@ it("rejects malformed names before sending tokens and never retries another regi
   expect(fetch).not.toHaveBeenCalled();
   await expect(resolve("a/b", { registry: root })).rejects.toThrow("404");
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([root + "a/b/datapackage.json"]);
+});
+
+it("rejects ambiguous URL roots before sending any request", async () => {
+  const fetch = vi.fn();
+  for (const invalid of [
+    "https://a:b@host/",
+    "https://@host/",
+    "https://host:0/",
+    "https://host/a b",
+    "https://host/a\\b",
+    "https://host/a/../b",
+    "https://host/./b",
+    "https://host/a/%2e./b",
+    "https://host/a%2Fb",
+    "https://host/a%5cb",
+    "https://host/?x",
+    "https://host/#x",
+  ]) {
+    await expect(resolve(invalid, { fetch })).rejects.toThrow(FdlError);
+    await expect(resolve("demo/pkg", { registry: invalid, fetch })).rejects.toThrow(FdlError);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("blocks bearer tokens on insecure remote hosts and allows loopback", async () => {
+  const fetch = vi.fn(async () => Response.json(list));
+  const options = { token: "test", fetch };
+  await expect(
+    resolve("demo/pkg", { ...options, registry: "http://host.example/" }),
+  ).rejects.toThrow(/HTTPS/);
+  await expect(versions("http://localhost.example/", options)).rejects.toThrow(/HTTPS/);
+  await expect(connectCatalog("http://host.example/rest/" + commit, options)).rejects.toThrow(
+    /HTTPS/,
+  );
+  expect(fetch).not.toHaveBeenCalled();
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    await resolve("http://" + host + ":3000/demo/pkg/", options);
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
 });

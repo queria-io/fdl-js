@@ -10,6 +10,8 @@ The [FDL CLI](https://github.com/queria-io/fdl) creates commits, locks inputs, p
 
 ## Package names
 
+Use the same URL rules for registry roots and explicit URLs. Reject user information, queries, fragments, whitespace, backslashes, dot segments, encoded separators and port zero. Send bearer tokens only over HTTPS or local HTTP (localhost, 127.0.0.1, [::1]). Within a lock or a published dependency list, aliases of the same dataset ID and version must agree on commit and hash. Check the entire lock before applying `only`. For packages without tables, omit the candidate `catalogUrl` from the result of `connect()`.
+
 `resolve` and `connect` expand `owner/dataset` under `https://data.queria.io/datasets/` by default. Use a suffix such as `@1.2.1` or the version option, never both. `versions` takes the unversioned name. Each name segment starts with an ASCII letter, digit or underscore and also permits dots and hyphens after the first character.
 
 An explicit URL wins over registry settings. For names, choose the source registry, then the connection registry, then Queria. Contact only the selected host. Each source can be a string or an object with a name or URL in `url`. Dependency pins and trusted roots still require URLs.

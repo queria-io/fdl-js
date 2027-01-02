@@ -78,8 +78,8 @@ export type Dataset = {
   readonly id: string;
   readonly manifestUrl: string;
   readonly hash: string;
-  /** Candidate endpoint for table packages. No connectivity probe is made. */
-  readonly catalogUrl: string;
+  /** resolve() returns a candidate. connect() omits it for packages without tables. */
+  readonly catalogUrl?: string;
   /** Open a file by logical name. No request is made until the first read. */
   resource(name: string): FileResource;
   /** Read the package description separately from table data. */
@@ -88,7 +88,15 @@ export type Dataset = {
   dependencies(options?: Cancellation): Promise<Readonly<Record<string, Dependency | undefined>>>;
 };
 
-export function datasetRoot(url: string): string {
+export function datasetRoot(url: string, token?: string): string {
+  // URL normalizes dot segments and backslashes. Reject these before parsing.
+  if (
+    !/^https?:\/\/[^/]+/i.test(url) ||
+    /^https?:\/\/[^/]*@/i.test(url) ||
+    /[\s\\]|%(?:2f|5c)/i.test(url) ||
+    /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(url)
+  )
+    throw new FdlError("invalid dataset URL");
   let root: URL;
   try {
     root = new URL(url);
@@ -97,12 +105,19 @@ export function datasetRoot(url: string): string {
   }
   if (
     !["https:", "http:"].includes(root.protocol) ||
+    root.port === "0" ||
     root.username ||
     root.password ||
     root.href.includes("?") ||
     root.href.includes("#")
   )
     throw new FdlError("expected an HTTP(S) dataset URL without credentials, query or fragment");
+  if (
+    token &&
+    root.protocol !== "https:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(root.hostname)
+  )
+    throw new FdlError("Bearer tokens require HTTPS or localhost");
   return root.href.endsWith("/") ? root.href : root.href + "/";
 }
 
@@ -255,6 +270,19 @@ function localUrl(url: string) {
   return url.endsWith("/") ? url : url + "/";
 }
 
+type Pin = Pick<Dependency, "id" | "version" | "commit" | "hash">;
+
+export function checkReleases(pins: Iterable<Pin>) {
+  const known = new Map<string, Pin>();
+  for (const pin of pins) {
+    const key = pin.id + "@" + pin.version;
+    const previous = known.get(key);
+    if (previous && (previous.commit !== pin.commit || previous.hash !== pin.hash))
+      throw new FdlError("Conflicting dependency pins for " + key);
+    known.set(key, pin);
+  }
+}
+
 function dependencies(manifest: Manifest) {
   if ("fdl:dependencies" in manifest || "fdl:definitions" in manifest)
     throw new FdlError("Unsupported dependency lists");
@@ -293,6 +321,7 @@ function dependencies(manifest: Manifest) {
       };
     }
   }
+  checkReleases(Object.values(entries));
   return entries;
 }
 
@@ -300,6 +329,7 @@ async function versionList(
   root: string,
   { fetch: request = globalThis.fetch, token, signal }: RequestOptions,
 ) {
+  if (token) datasetRoot(root, token);
   const response = await request(root + "datapackage.json", authInit(token, signal));
   signal?.throwIfAborted();
   if (!response.ok) throw new FdlError("HTTP " + response.status + " reading datapackage.json");
@@ -348,7 +378,10 @@ async function verify(bytes: ArrayBuffer, expected: string, kind = "manifest") {
 }
 
 /** Resolve a version once. A published version needs just the version list. */
-export async function resolve(ref: string, options: ResolveOptions = {}): Promise<Dataset> {
+export async function resolve(
+  ref: string,
+  options: ResolveOptions = {},
+): Promise<Dataset & { readonly catalogUrl: string }> {
   const { root, version: suffix } = packageRoot(ref, options.registry);
   if (suffix !== undefined && options.version !== undefined)
     throw new FdlError("choose either @version or the version option");

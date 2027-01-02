@@ -25,7 +25,7 @@ export function transport(
   url: string,
   { fetch: send = globalThis.fetch, token, coalesceRanges }: RequestOptions & RangeOptions,
 ) {
-  const base = datasetRoot(url);
+  const base = datasetRoot(url, token);
   // Immutable objects only. Keep the budget local to a single authenticated reader.
   const manifests = new Map<string, ArrayBuffer>();
   const ranges = new Map<string, ArrayBuffer>();

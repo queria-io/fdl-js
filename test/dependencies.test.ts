@@ -112,7 +112,15 @@ it("lists file pins without opening files or deriving HTTP endpoints", async () 
 it("connects an alias with pins and no local resources without requesting REST", async () => {
   const fetch = source([pin]);
   const db = await connect({ parent: { url: root, fetch, token: "parent" } });
+  expect(db.datasets.parent).not.toHaveProperty("catalogUrl");
   expect((await db.datasets.parent.dependencies()).company?.commit).toBe(pin.commit);
   await expect(db.query('SELECT * FROM "parent.main.missing"')).rejects.toThrow(/no tables/);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("rejects incompatible releases of the same dataset version under different aliases", async () => {
+  const fetch = source([pin, { ...pin, name: "mirror", hash: "sha256:" + "b".repeat(64) }]);
+  const parent = await resolve(root, { token: "parent", fetch });
+  await expect(parent.dependencies()).rejects.toThrow(/Conflicting dependency pins/);
   expect(fetch).toHaveBeenCalledTimes(2);
 });

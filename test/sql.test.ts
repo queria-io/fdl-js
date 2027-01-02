@@ -390,7 +390,7 @@ it("reuses the snapshot for changed filters and revalidates on reconnect", async
   const count = keys.length;
   expect(await (await db.query(sql + "9")).toArray()).toHaveLength(1);
   expect(keys.slice(count)).toEqual([]);
-  const reopened = await connectCatalog(db.catalogUrl, { token: "test" });
+  const reopened = await connectCatalog(db.catalogUrl!, { token: "test" });
   await (await reopened.query(sql + "9")).toArray();
   expect(keys.slice(count).some((key) => key.endsWith(".parquet"))).toBe(true);
 });
@@ -399,7 +399,7 @@ it("keeps deletes and filtering intact with range coalescing enabled", async () 
   serve();
   const options = { token: "test", coalesceRanges: true };
   const db = await connect(root, options);
-  const pinned = await connectCatalog(db.catalogUrl, options);
+  const pinned = await connectCatalog(db.catalogUrl!, options);
   const multi = await connect({ lake: { url: root, ...options } });
   for (const connection of [db, pinned, multi]) {
     const table = connection === multi ? "lake.main.gone" : "main.gone";
@@ -411,7 +411,7 @@ it("keeps deletes and filtering intact with range coalescing enabled", async () 
 it("paginates a pinned table across files with filters and falls back for deletes", async () => {
   serve();
   const plain = await connect(root, { token: "test" });
-  const cached = await connectCatalog(plain.catalogUrl, { token: "test", sortCacheBytes: 4096 });
+  const cached = await connectCatalog(plain.catalogUrl!, { token: "test", sortCacheBytes: 4096 });
   for (const sql of [
     'SELECT * FROM "main.renamed" ORDER BY b DESC LIMIT 8 OFFSET 2',
     'SELECT c FROM "main.renamed" ORDER BY b LIMIT 3 OFFSET 10',

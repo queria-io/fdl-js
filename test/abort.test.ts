@@ -94,7 +94,7 @@ it("scopes cancellation to the individual operation", async () => {
   for (const pending of [
     versions(root, { fetch, signal }),
     resolve(root, { fetch, signal }),
-    connectCatalog(db.catalogUrl, { fetch, signal }),
+    connectCatalog(db.catalogUrl!, { fetch, signal }),
     connect({ x: { url: root, fetch } }, { signal }),
     db.describe({ signal }),
     db.dependencies({ signal }),

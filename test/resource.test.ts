@@ -147,9 +147,11 @@ it("honors cancellation before and during a read without poisoning the handle", 
 });
 
 it("opens file packages without REST, even for invalid table queries", async () => {
-  const { fetch } = await open();
+  const { dataset, fetch } = await open();
+  expect(dataset.catalogUrl).toBe(root + "rest/" + commit);
   fetch.mockClear();
   const db = await connect(root, { fetch });
+  expect(db).not.toHaveProperty("catalogUrl");
   expect(await db.resource("model").json()).toEqual(model);
   await expect(db.query('SELECT * FROM "main.missing"')).rejects.toThrow(/no tables/);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([

@@ -203,3 +203,18 @@ it("rejects legacy sections and invalid selections before network access", async
     await expect(connect({ lock, only })).rejects.toThrow(FdlError);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("checks conflicting pins across mirrors before applying only", async () => {
+  const fetch = serve();
+  const requested = { url: "https://mirror.example.org/", version: current.version };
+  for (const change of [{ commit: history.commit }, { hash: history.hash }]) {
+    const mirror = { ...current, ...change, requested, url: requested.url };
+    await expect(
+      connect({
+        lock: { lockfileVersion: 2, dependencies: { current, mirror } },
+        only: ["current"],
+      }),
+    ).rejects.toThrow(/Conflicting dependency pins/);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});

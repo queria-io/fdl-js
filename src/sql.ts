@@ -36,7 +36,7 @@ type Query = { query(sql: string, options?: Cancellation): Promise<SqlResult> };
 export type Connection = Dataset & Query;
 export type MultiConnection = Query & { readonly datasets: Readonly<Record<string, Dataset>> };
 
-async function pin(source: DatasetSource): Promise<Dataset> {
+async function pin(source: DatasetSource) {
   if (!("from" in source)) return resolve(source.url, source);
   const { from, dependency, trustedRoot, token, fetch, signal } = source;
   const pins = await from.dependencies({ signal });
@@ -59,7 +59,10 @@ async function open(source: DatasetSource, expected?: ProjectPin) {
   const dataset = await pin(source);
   if (expected) verifyPin(dataset, expected);
   const description = await dataset.describe(source);
-  if (!description.resources.some((r) => r.type === "table")) return { dataset };
+  if (!description.resources.some((r) => r.type === "table")) {
+    const { catalogUrl: _candidate, ...withoutCatalog } = dataset;
+    return { dataset: withoutCatalog };
+  }
   const reader = await openCatalog(dataset.catalogUrl, source);
   return { dataset, reader: { ...reader, sort: sortCache(source.sortCacheBytes) } };
 }

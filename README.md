@@ -10,6 +10,8 @@ Use published packages with a root `id` and `name`, and release numbers in `reso
 
 `resolve()` reads the release list. `connect()` also downloads and verifies the pinned description before opening a catalog. A package of files or dependencies alone has no REST requirement. For an example without any network requests, run `pnpm test:v2` with the [bundled packages](test/v2/README.md).
 
+For a package without tables, `resolve()` still returns a candidate `catalogUrl`. After reading its manifest, `connect()` omits this property on single connections and individual entries in `datasets`. Bearer tokens require HTTPS or local HTTP development on `localhost`, `127.0.0.1` or `[::1]`.
+
 ## Open packages by name (development build)
 
 The development build accepts `await connect("queria/calendar@1.2.1")` and `await connect({ dates: "queria/calendar@1.2.1", codes: "queria/lg_code@1.2.0" })`. Package names go to Queria by default. For private hosts, pass `{ registry: "https://example.org/packages/" }` as the second argument. Direct URLs always use their own host. The examples below use published 0.37.1 with URLs.
@@ -34,7 +36,7 @@ Declare data and vocabulary packages in the same `dependencies` map. Use `connec
 
 Stored dependency requirements accept exact `1.2.3`, `^1.2.3`, `~1.2.3`, `*`, or comma-separated comparisons such as `>=1.0.0, <2.0.0`. Use three nonnegative safe integers without leading zeros, prerelease labels or build metadata. Use `latest` and abbreviated ranges such as `^1` only for direct connections.
 
-Import only trusted projects. These inputs open public HTTP(S) datasets. Use `{url, version}` in every declaration and in each lock entry’s `requested` field. A registry override cannot redirect these URLs. Use package names only in direct calls or with `fdl add`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
+Import only trusted projects. These inputs open public HTTP(S) datasets. Use `{url, version}` in every declaration and in each lock entry’s `requested` field. A registry override cannot redirect these URLs. Use package names only in direct calls or with `fdl install`. Before shipping JSON in a browser bundle, check that all of its contents, including host URLs, can be shared.
 
 ## Count rows in a public dataset
 

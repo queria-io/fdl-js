@@ -1,4 +1,5 @@
 import {
+  checkReleases,
   COMMIT,
   HASH,
   UUID,
@@ -67,7 +68,7 @@ function declaration(value: unknown): Source {
     return { url: datasetRoot(value.url), version: requirement(value.version) };
   }
   throw new FdlError(
-    "Invalid dependency declaration: use {url, version} or regenerate with fdl add",
+    "Invalid dependency declaration: use {url, version} or regenerate with fdl install",
   );
 }
 
@@ -137,6 +138,7 @@ export function projectSources(input: ProjectInput): ProjectSources {
     sources[name] = { url, version };
     pins.set(name, { id, commit, hash, version });
   }
+  checkReleases(pins.values());
   if (only !== undefined) {
     if (!Array.isArray(only) || !only.length || new Set(only).size !== only.length)
       throw new FdlError("Expected a nonempty list of distinct aliases in only");
